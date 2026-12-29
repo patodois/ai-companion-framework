@@ -95,4 +95,66 @@ namespace timbre
 			e[static_cast<std::size_t>(i)] = static_cast<std::int16_t>(s[static_cast<std::size_t>(i)] * g);
 		}
 	}
+
+	// O mesmo acerto com o som chegando aos pedacos. O filtro da o mesmo resultado; o volume comeca pelo da fala anterior
+	// desta voz e vai ate o certo sem degrau.
+	class Corrente
+	{
+	public:
+		Corrente(std::uint32_t a_taxa, Filtro a_h, float a_nivel) :
+			passo(std::max<std::size_t>(1, a_taxa / 50)), h(std::move(a_h)), antes(a_nivel) {}
+
+		std::vector<std::int16_t> Mais(const std::int16_t* a_p, std::size_t a_n, bool a_fim)
+		{
+			x.insert(x.end(), a_p, a_p + a_n);
+			const auto n = static_cast<std::ptrdiff_t>(x.size()), t = static_cast<std::ptrdiff_t>(h.size()), meio = t / 2;
+			const auto comeco = s.size();
+			for (auto i = static_cast<std::ptrdiff_t>(comeco); i < n && (a_fim || i + meio < n); ++i) {
+				float v = t ? 0.0F : x[static_cast<std::size_t>(i)];
+				for (auto k = std::max<std::ptrdiff_t>(0, i + meio - n + 1); k <= std::min(t - 1, i + meio); ++k) {
+					v += h[static_cast<std::size_t>(k)] * x[static_cast<std::size_t>(i + meio - k)];
+				}
+				s.push_back(v);
+				pico = std::max(pico, std::abs(v));
+			}
+			for (; (b.size() + 1) * passo <= s.size();) {
+				float q = 0;
+				for (std::size_t k = b.size() * passo, fim = k + passo; k < fim; ++k) {
+					q += s[k] * s[k];
+				}
+				b.push_back(q / static_cast<float>(passo));
+				maior = std::max(maior, b.back());
+			}
+			double soma = 0;
+			int c = 0;
+			for (const float q : b) {
+				if (q > maior * 0.01F && q > 100.0F) {
+					soma += q;
+					++c;
+				}
+			}
+			nivel = c ? static_cast<float>(soma / c) : 0.0F;
+			// O volume da fala anterior conta como um segundo de voz.
+			const double peso = antes > 0 ? 50.0 : 0.0;
+			const double junto = c || peso > 0 ? (soma + peso * antes) / (c + peso) : 0.0;
+			const float novo = junto > 0 ? std::min({ 7200.0F / static_cast<float>(std::sqrt(junto)), 31500.0F / pico, 8.0F }) : 1.0F;
+			ganho = ganho > 0 ? ganho : novo;
+			std::vector<std::int16_t> r;
+			r.reserve(s.size() - comeco);
+			const float ate = static_cast<float>(passo * 3);
+			for (auto i = comeco; i < s.size(); ++i) {
+				const float quanto = std::min(1.0F, static_cast<float>(i - comeco) / ate);
+				r.push_back(static_cast<std::int16_t>(std::clamp(s[i] * (ganho + (novo - ganho) * quanto), -32000.0F, 32000.0F)));
+			}
+			ganho = r.empty() ? ganho : ganho + (novo - ganho) * std::min(1.0F, static_cast<float>(r.size()) / ate);
+			return r;
+		}
+		float Nivel() const { return nivel; }  // para a proxima fala da mesma voz
+
+	private:
+		std::size_t passo;
+		Filtro h;
+		std::vector<float> x, s, b;
+		float antes, pico{ 1 }, maior{ 0 }, nivel{ 0 }, ganho{ 0 };
+	};
 }

@@ -47,6 +47,7 @@ namespace canal
 		kComentario = 6, // ida: texto = o que acabou de acontecer \x1F a frase que o jogo diria; extra = tamanho da gravacao \n a gravacao (WAV), e o mesmo de kLinha
 		kVista = 7,      // ida: o que o personagem viu; texto = "largura altura", extra = BGR sem sobra (vazio = nao deu)
 		kFala = 11,      // volta: texto = legenda; extra = arquivo WAV inteiro, 16 bits, um canal (vazio = so legenda)
+		kPedaco = 22,    // volta, no lugar de kFala, so se o jogo mandou Voice.stream=1: extra = um pedaco da voz (WAV); texto = legenda, so no primeiro; extra vazio = a frase acabou
 		kFim = 12,       // volta: acabou a resposta deste id
 		kAcao = 14,      // volta: texto = o que o personagem decidiu fazer, por exemplo "do attack 3" ou "feel nice"
 		kAviso = 13,     // volta: frase curta para o canto da tela

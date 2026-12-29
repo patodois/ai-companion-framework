@@ -116,6 +116,7 @@ A remark is a line nobody asked for: something happened, and the character may s
 | Type | Name | text | extra |
 |---|---|---|---|
 | 11 | Speech | one sentence, for the subtitle | the voice as WAV, 16 bits, one channel; empty = subtitle only |
+| 22 | Speech piece | the sentence, for the subtitle, in its first piece only | a piece of the voice, as WAV; empty = the sentence is complete |
 | 17 | Gesture | `look player`, `look 3`, `emote yes`, `face sad`, `come player` | where in the next Speech it belongs, from `0` to `1` |
 | 14 | Action | `do follow`, `do attack 3`, `feel nice` | |
 | 19 | Look | `player`, `ahead`, `self`, `up`, `down`, `left`, `right` or `behind`: answer with a Picture with the same id within three seconds | |
@@ -125,6 +126,8 @@ A remark is a line nobody asked for: something happened, and the character may s
 | 15 | Memory | the character; `id` is `load` | the number to keep in the save |
 | 16 | Dictation | what the player said to the microphone | why it failed, if it did |
 | 20 | Level | microphone volume from `0` to `100`; `-` = stopped listening, writing it down | |
+
+Speech pieces come instead of Speech when your game sends `Voice.stream=1` and the voice engine can work that way. Each one is ready to play as it arrives. Keep about a second in hand before you start: the voice is made only a little faster than it is spoken. If the player says something else, the rest never comes: stop the voice when you send a new line. A sentence without a voice still comes as Speech.
 
 **Actions and gestures come from a language model. Check them.** Accept only what is on your list, and let your game's own rules decide whether it can happen.
 
@@ -154,6 +157,7 @@ Send them right after the hello, and again when the player changes something. Wh
 | `Voice.device` | `gpu` | `gpu` or `cpu`. |
 | `Voice.gpu` | `0` | Priority on the graphics card: `0` only when idle, `1` below the game, `2` the same as the game. |
 | `Voice.temperature`, `Voice.maxSeconds` | `1.8`, `60` | |
+| `Voice.stream` | `0` | `1` = send the voice in pieces while the rest is still being made. Your game must know message 22. |
 | `Voice.body` | empty | A folder inside the character's voice folder, for a character whose voice changes. |
 | `Microphone.enabled` | `0` | Off means it is never opened. |
 | `Microphone.input` | empty | The input, by its Windows id. The microphone window writes it to the player's `settings.ini`; empty = the Windows default. |

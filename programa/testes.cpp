@@ -150,6 +150,20 @@ int main()
 			{ std::vector<std::int16_t> x(t, 200); for (std::size_t i = 0; i < x.size(); i += 2) x[i] = -200; for (std::size_t i = 300; i < x.size(); i += 3000) x[i] = 30000;
 				timbre::Acerta(x, t, {});
 				int m = 0; for (const auto v : x) m = std::max(m, std::abs(int(v))); OK(m > 31000 && m <= 31600 && std::abs(x[300] + 150 * x[1000]) < 200); }
+			{	// aos pedacos: o mesmo som que inteiro, de qualquer tamanho que o pedaco venha
+				std::vector<std::int16_t> x(t * 3);
+				for (std::size_t i = 0; i < x.size(); ++i) x[i] = static_cast<std::int16_t>((i / (t / 4) % 3 ? 5000.0 : 20.0) * std::sin(6.283185307 * 300 * static_cast<double>(i) / hz) + (i % 977 ? 0 : 900));
+				auto certo = x; timbre::Acerta(certo, t, g);
+				for (const std::size_t n : { std::size_t(777), std::size_t(t / 2), x.size() }) {
+					timbre::Corrente c(t, g, 0); std::vector<std::int16_t> y;
+					for (std::size_t i = 0; i < x.size(); i += n) { const auto m = std::min(n, x.size() - i); const auto z = c.Mais(x.data() + i, m, i + m == x.size()); y.insert(y.end(), z.begin(), z.end()); }
+					int pior = 0; for (std::size_t i = x.size() * 2 / 3; i < x.size(); ++i) pior = std::max(pior, std::abs(int(y[i]) - certo[i]));
+					OK(y.size() == x.size() && pior < 700);
+					int salto = 0; for (std::size_t i = 1; i < y.size(); ++i) salto = std::max(salto, std::abs(int(y[i]) - y[i - 1]) - std::abs(int(certo[i]) - certo[i - 1])); OK(salto < 1500);
+					OK(c.Nivel() > 0); timbre::Corrente d(t, g, c.Nivel()); const auto q = d.Mais(x.data(), t, false); OK(q.size() + 255 == t);
+				}
+				timbre::Corrente c(t, {}, 0); OK(c.Mais(nullptr, 0, true).empty()); const std::vector<std::int16_t> m(t, 0); OK(c.Mais(m.data(), t, true) == m && c.Nivel() == 0);
+			}
 			std::vector<std::int16_t> vazio, mudo(4800, 0); timbre::Acerta(vazio, t, p); timbre::Acerta(mudo, t, p); OK(vazio.empty() && mudo == std::vector<std::int16_t>(4800, 0));
 		}
 	}

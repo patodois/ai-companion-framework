@@ -738,7 +738,8 @@ namespace
 
 	// A frase inteira, na taxa do proprio modelo. Vazio = nao deu.
 	// a_jogo: a gravacao que o jogo ia tocar agora, para seguir a entonacao dela.
-	util::Wav Sintetiza(const std::string& a_t, const Vozes& a_v, const std::string& a_ocasiao, const Vozes::Uma* a_jogo = nullptr)
+	// a_sai: recebe a voz em pedacos, ja acertada, enquanto o motor faz o resto; falso = pare.
+	util::Wav Sintetiza(const std::string& a_t, const Vozes& a_v, const std::string& a_ocasiao, const Vozes::Uma* a_jogo = nullptr, const std::function<bool(const util::Wav&)>& a_sai = {})
 	{
 		std::string b;
 		Vozes::Uma com;
@@ -771,6 +772,47 @@ namespace
 		const auto corpo = "{\"model\":\"voz\",\"input\":" + json::Aspas(a_t) + (poucos ? ",\"response_format\":\"pcm\",\"stream_format\":\"audio\"" : ",\"response_format\":\"wav\"") + ",\"seed\":7," + amostra + "}";
 		// Mais de 40 s de som para uma frase so quer dizer que a voz se perdeu.
 		constexpr std::size_t TETO = 40 * 48000 * 2;
+		if (poucos && a_sai) {
+			constexpr std::uint32_t TAXA = 44100;
+			static std::map<std::string, float> niveis;  // o volume da ultima fala de cada voz; so o fio da voz passa aqui
+			auto& nivel = niveis[u.wav];
+			timbre::Corrente acerta(TAXA, a_v.tom.empty() ? timbre::Filtro{} : timbre::Faz(a_v.tom, TAXA), nivel);
+			// Ja saiu voz quando se descobre que ela se perdeu: o limite acompanha o tamanho da frase.
+			const auto teto = std::min(TETO, (a_t.size() / 5 + 5) * TAXA * 2);
+			util::Wav todo{ TAXA, {} }, junta{ TAXA, {} };
+			std::size_t usado = 0;
+			bool segue = true;
+			const auto anda = [&](bool a_fim) {
+				const auto n = (b.size() - usado) / 2;
+				std::vector<std::int16_t> x(n);
+				std::memcpy(x.data(), b.data() + usado, n * 2);
+				usado += n * 2;
+				const auto y = acerta.Mais(x.data(), n, a_fim);
+				junta.amostras.insert(junta.amostras.end(), y.begin(), y.end());
+				if (segue && !junta.amostras.empty() && (a_fim || junta.amostras.size() >= TAXA / 10)) {
+					segue = a_sai(junta);
+					todo.amostras.insert(todo.amostras.end(), junta.amostras.begin(), junta.amostras.end());
+					junta.amostras.clear();
+				}
+			};
+			const auto k = Pede(e, L"POST", L"Content-Type: application/json\r\n", corpo, 30000, [&](int a_k, std::string_view p) {
+				if (a_k == 200) {
+					b.append(p);
+					anda(false);
+				}
+				return segue && b.size() < teto;
+			});
+			if (segue && !b.empty()) {
+				anda(true);
+			}
+			if (acerta.Nivel() > 0) {
+				nivel = acerta.Nivel();
+			}
+			if (segue && (k != 200 || b.size() >= teto)) {
+				Log("voz: aos poucos, parou antes do fim (codigo %d, %zu bytes)", k, b.size());
+			}
+			return todo;
+		}
 		const auto c = Pede(e, L"POST", L"Content-Type: application/json\r\n", corpo, 30000, [&](int k, std::string_view p) {
 			if (k == 200) {
 				b.append(p);
@@ -1265,11 +1307,30 @@ namespace
 						jogo = i->second;
 					}
 				}
-				const auto w = v.lista.empty() ? util::Wav{} : Sintetiza(q.texto, v, o, jogo.wav.empty() ? nullptr : &jogo);
+				// O jogo que sabe tocar aos poucos recebe cada pedaco assim que fica pronto. So o Audio8 faz a voz desse jeito.
+				double primeiro = 0;
+				const auto passa = [&](const util::Wav& a_p) {
+					if (q.id != g_vez) {
+						return false;
+					}
+					const bool um = primeiro <= 0;
+					primeiro = um ? std::max(0.001, static_cast<double>(GetTickCount64() - t) / 1000.0) : primeiro;
+					Volta(canal::kPedaco, q.id, um ? q.texto : std::string{}, util::FazWav(a_p));
+					return true;
+				};
+				const bool poucos = g_aosPoucos && Ini(L"Voice", L"stream", L"0") == L"1";
+				const auto w = v.lista.empty() ? util::Wav{} : Sintetiza(q.texto, v, o, jogo.wav.empty() ? nullptr : &jogo, poucos ? std::function<bool(const util::Wav&)>(passa) : nullptr);
 				q.extra = w.amostras.empty() ? std::string{} : util::FazWav(w);
 				g_conta.letrasVoz += static_cast<int>(q.texto.size());
 				g_conta.msVoz += static_cast<int>(w.Segundos() * 1000);
 				Log("voz (%s): %zu letras, %.1f s de fala em %.2f s", jogo.wav.empty() ? o.c_str() : "a do jogo", q.texto.size(), static_cast<double>(w.Segundos()), static_cast<double>(GetTickCount64() - t) / 1000.0);
+				if (primeiro > 0) {
+					Log("voz: primeiro pedaco em %.2f s%s", primeiro, q.id == g_vez ? "" : "; o jogador ja disse outra coisa");
+					if (q.id == g_vez) {
+						Volta(canal::kPedaco, q.id, {}, {});
+					}
+					continue;
+				}
 			}
 			if (q.tipo == canal::kFala && g_voz != 1) {
 				q.extra.clear();
