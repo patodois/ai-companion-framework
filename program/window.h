@@ -1,4 +1,4 @@
-// The only window of the program: key, ChatGPT plan, account and microphone are sections of it. Included inside the namespace of main.cpp.
+// The only window of the program. Two tabs: the AI service (key, ChatGPT plan and account, one below the other) and the microphone. Included inside the namespace of main.cpp.
 // The game asks for a section (/window). If the window is already open, it only changes section: there are never two.
 #include <dwmapi.h>
 #include <uxtheme.h>
@@ -7,21 +7,27 @@
 
 	enum SectionOf { kKey, kPlan, kAccount, kMicrophone, kSections };
 	constexpr const wchar_t* NAMES[kSections]{ L"API key", L"ChatGPT plan", L"Account", L"Microphone" };
+	// A tab carries the number of the first section in it.
+	constexpr SectionOf TabOf(int a_s) { return a_s == kMicrophone ? kMicrophone : kKey; }
+	constexpr bool IsTab(int a_s) { return TabOf(a_s) == a_s; }
+	constexpr const wchar_t* TabName(int a_s) { return a_s == kKey ? L"AI service" : NAMES[a_s]; }
 	// The buttons of each section carry its number in the hundreds. MENU + section = those on the left.
 	constexpr int ONE = 1, TWO = 2, THREE = 3, UNDERSTOOD = 4, FIELD = 10, MENU = 900;
 	constexpr UINT WM_TESTED = WM_APP + 1, WM_NEWS = WM_APP + 2, WM_MIC_LEVEL = WM_APP + 3, WM_HEARD = WM_APP + 4;
 	constexpr ULONG_PTR REQUEST = 0x43414946;
 	COLORREF BACKGROUND = RGB(30, 32, 36), SIDE = RGB(22, 24, 27), BOX = RGB(44, 47, 53), EDGE = RGB(74, 79, 88), TEXTS = RGB(236, 238, 240), WEAK = RGB(172, 178, 186), ACCENT = RGB(92, 184, 176), IN_TONE = RGB(12, 30, 29), DIM = RGB(118, 124, 133);
+	COLORREF READING = TEXTS, READING_WEAK = WEAK;  // what is read as a sentence; on the terminal it is white, and only titles and controls take the color of the game
 	bool g_terminal = false;  // Window.look: a terminal screen, in a single color, with the sections on top
 
 	struct Part
 	{
-		HWND explain{}, field{}, code{}, one{}, two{}, three{}, stateOf{};
+		HWND name{}, explain{}, field{}, code{}, one{}, two{}, three{}, stateOf{};
 		std::vector<HWND> everyone;
 	} g_part[kSections];
-	std::vector<HWND> g_welcomed;  // in place of the plan section, once, after the first sign-in
+	std::vector<HWND> g_welcomed;  // in place of the AI service, once, after the first sign-in
 	HWND g_barLevel, g_iHeard, g_windowMenu[kSections];
 	SectionOf g_sectionOf = kKey;
+	std::vector<int> g_between;  // where a line separates two services
 	bool g_opened[kSections]{};  // already asked how the connection is
 	HFONT g_font, g_strong;
 	HBRUSH g_background, g_brushSide, g_box;
@@ -40,13 +46,15 @@
 		ACCENT = RGB(r, g, b);
 		if (g_terminal) {
 			const auto part = [&](int a_p) { return RGB(r * a_p / 100, g * a_p / 100, b * a_p / 100); };
-			BACKGROUND = part(5);
-			SIDE = part(16);
-			BOX = part(13);
+			BACKGROUND = part(1);
+			SIDE = part(10);
+			BOX = part(7);
 			EDGE = part(45);
 			TEXTS = part(92);
-			WEAK = part(66);
+			WEAK = part(74);
 			DIM = part(40);
+			READING = RGB(240, 244, 240);
+			READING_WEAK = RGB(200, 206, 200);
 			IN_TONE = part(4);
 		}
 	}
@@ -60,7 +68,7 @@
 		std::vector<std::uint32_t> p(static_cast<std::size_t>(8 * step));
 		const auto colorOf = [](COLORREF a_c, int a_more) { return (static_cast<std::uint32_t>(GetRValue(a_c) * a_more / 10) << 16) | (static_cast<std::uint32_t>(GetGValue(a_c) * a_more / 10) << 8) | static_cast<std::uint32_t>(GetBValue(a_c) * a_more / 10); };
 		for (std::size_t i = 0; i < p.size(); ++i) {
-			p[i] = colorOf(BACKGROUND, i < 8 ? 20 : 10);
+			p[i] = i < 8 ? colorOf(SIDE, 4) : colorOf(BACKGROUND, 10);
 		}
 		BITMAPINFO bi{};
 		bi.bmiHeader = { sizeof(BITMAPINFOHEADER), 8, -step, 1, 32, BI_RGB, 0, 0, 0, 0, 0 };
@@ -99,7 +107,7 @@
 			q.left += P(2);
 			const auto before = SelectObject(dc, g_font);
 			SetBkMode(dc, TRANSPARENT);
-			SetTextColor(dc, WEAK);
+			SetTextColor(dc, READING_WEAK);
 			DrawTextW(dc, g_hint, -1, &q, DT_SINGLELINE | DT_NOPREFIX);
 			SelectObject(dc, before);
 			ReleaseDC(a_w, dc);
@@ -126,7 +134,7 @@
 		wchar_t t[200]{};
 		GetWindowTextW(a_w, t, 200);
 		SetBkMode(dc, TRANSPARENT);
-		SetTextColor(dc, TEXTS);
+		SetTextColor(dc, READING);
 		const auto before = SelectObject(dc, g_font);
 		RECT l{ r.left + P(10), r.top, r.right - P(32), r.bottom };
 		DrawTextW(dc, t, -1, &l, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
@@ -169,7 +177,7 @@
 	void TurnOn(HWND a_h, bool a_yes)
 	{
 		if (!a_yes && GetFocus() == a_h) {  // the keyboard cannot stay on a dimmed button
-			SetFocus(g_windowMenu[g_sectionOf]);
+			SetFocus(g_windowMenu[TabOf(g_sectionOf)]);
 		}
 		EnableWindow(a_h, a_yes);
 		InvalidateRect(a_h, nullptr, TRUE);
@@ -181,7 +189,7 @@
 		const auto& p = g_part[kKey];
 		const auto m = ReadModel();
 		const bool uses = UsesKey() && m.right && m.NeedsKey(), has = uses && !ReadKey(m).empty();
-		WriteDown(p.explain, uses ? (L"Key for " + m.where.host + L", the service chosen in the game's menu. It stays in this PC's Windows Credential Manager and is sent only to that address.").c_str() : L"A key from your own account at an AI service. It stays in this PC's Windows Credential Manager and is sent only to that service.");
+		WriteDown(p.explain, uses ? (L"For " + m.where.host + L", the service chosen in the game's menu. Kept in the Windows Credential Manager and sent only to that address.").c_str() : L"A key from your own account at an AI service. It stays in this PC's Windows Credential Manager and is sent only to that service.");
 		TurnOn(p.field, uses);
 		TurnOn(p.one, uses);
 		TurnOn(p.two, has);
@@ -228,7 +236,7 @@
 		const auto& p = g_part[kAccount];
 		const auto m = OfAccount();
 		const bool has = m.right && Enabled(m);
-		WriteDown(p.explain, (L"You confirm a code on " + m.where.host + L", with your own account. This PC keeps only a connection you can cancel there at any time.").c_str());
+		WriteDown(p.explain, IniValue(L"Account", L"about", (L"You confirm a code on " + m.where.host + L", with your own account. This PC keeps only a connection you can cancel there at any time.").c_str()));
 		SetWindowTextW(p.one, has ? L"Connect again" : L"Connect");
 		TurnOn(p.one, m.right);
 		TurnOn(p.two, !g_page.empty());
@@ -298,6 +306,21 @@
 			// no network for a moment, or full: the code is still valid
 		}
 		say(kErrorText, {}, W(account::Explain(410, where)));
+	}
+
+	void DisconnectAccount(HWND a_w, int a_isThere)
+	{
+		const auto m = OfAccount();
+		std::wstring h;
+		int c = 0;
+		Headers(m, h, c);
+		c = Ask(m.In(L"/disconnect"), L"POST", h, "", 10000, [](int, std::string_view) { return true; });
+		CredDeleteW(m.Safe().c_str(), CRED_TYPE_GENERIC, 0);  // whatever the answer, this PC forgets it
+		const bool over = c == 204 || c == 200 || c == 401;
+		const auto n = new News{ kAccount, a_isThere, {}, over ? L"Disconnected." : L"Disconnected on this PC, but " + m.where.host + L" did not confirm it. To be sure, cancel it at " + m.where.host + L"/games." };
+		if (!PostMessageW(a_w, WM_NEWS, kPoweredOn, reinterpret_cast<LPARAM>(n))) {
+			delete n;
+		}
 	}
 
 	// ------------------------------------------------------------ the ChatGPT plan: the person signs in on OpenAI's page, in their browser, and the answer comes back to this PC
@@ -475,7 +498,7 @@
 			return say(kErrorText, L"Windows could not save the connection.");
 		}
 		if (!can) {
-			return say(kErrorText, L"You isSigned in, but did not allow the use of your plan. Try again and allow it, or choose a service with an API key.");
+			return say(kErrorText, L"You signed in, but did not allow the use of your plan. Try again and allow it, or choose a service with an API key.");
 		}
 		{
 			std::scoped_lock l(g_ofPlanGuard);
@@ -508,6 +531,37 @@
 #include "microphone_window.h"
 
 	// ------------------------------------------------------------ the window
+	bool InUse(SectionOf a_s) { return a_s == kPlan ? Chosen(L"chatgpt") : a_s == kAccount ? Chosen(L"account") : a_s == kKey && UsesKey() && ReadModel().NeedsKey(); }
+
+	void Refresh(HWND a_w, SectionOf a_s)  // how this one is now
+	{
+		if (a_s == kMicrophone) {
+			return MicrophoneNow();
+		}
+		std::wstring name = a_s == kAccount ? IniValue(L"Account", L"name", NAMES[kAccount]) : NAMES[a_s];
+		name += InUse(a_s) ? L" - in use" : L"";
+		if (g_terminal) {
+			CharUpperW(name.data());
+		}
+		WriteDown(g_part[a_s].name, name);
+		if (a_s == kKey) {
+			return KeyNow({});
+		}
+		const auto m = a_s == kPlan ? OfPlan() : OfAccount();
+		const bool has = m.right && Enabled(m);
+		(a_s == kPlan ? PlanScreen : AccountNow)(!m.right ? L"The address of the service is not valid." : has ? L"Checking..." : L"Not connected yet.");
+		if (has) {
+			std::thread([a_w, a_s, m, isThere = ++g_attempt[a_s]] {
+				int k = 0;
+				auto t = a_s == kPlan ? PlanNow(k) : Balance(m, k);
+				const auto n = new News{ a_s, isThere, {}, t.empty() ? W(account::Explain(k, U8(m.where.host))) : t };
+				if (!PostMessageW(a_w, WM_NEWS, kPoweredOn, reinterpret_cast<LPARAM>(n))) {
+					delete n;
+				}
+			}).detach();
+		}
+	}
+
 	void Display(HWND a_w, SectionOf a_s)
 	{
 		if (g_sectionOf == kMicrophone && a_s != kMicrophone) {
@@ -517,35 +571,19 @@
 		for (const auto h : g_welcomed) {
 			ShowWindow(h, SW_HIDE);
 		}
+		const auto tab = TabOf(g_sectionOf);
 		for (int i = 0; i < kSections; ++i) {
+			const bool has = HasSection(static_cast<SectionOf>(i));
 			for (const auto h : g_part[i].everyone) {
-				ShowWindow(h, i == g_sectionOf ? SW_SHOW : SW_HIDE);
+				ShowWindow(h, has && TabOf(i) == tab ? SW_SHOW : SW_HIDE);
 			}
-			ShowWindow(g_windowMenu[i], HasSection(static_cast<SectionOf>(i)) ? SW_SHOW : SW_HIDE);
+			ShowWindow(g_windowMenu[i], IsTab(i) ? SW_SHOW : SW_HIDE);
 			InvalidateRect(g_windowMenu[i], nullptr, TRUE);
 		}
 		InvalidateRect(a_w, nullptr, TRUE);
-		if (std::exchange(g_opened[g_sectionOf], true)) {
-			return;
-		}
-		if (g_sectionOf == kKey) {
-			KeyNow({});
-		} else if (g_sectionOf == kMicrophone) {
-			MicrophoneNow();
-		} else {
-			const auto s = g_sectionOf;
-			const auto m = s == kPlan ? OfPlan() : OfAccount();
-			const bool has = m.right && Enabled(m);
-			(s == kPlan ? PlanScreen : AccountNow)(!m.right ? L"The address of the service is not valid." : has ? L"Checking..." : L"Not connected yet.");
-			if (has) {
-				std::thread([a_w, s, m, isThere = ++g_attempt[s]] {
-					int k = 0;
-					auto t = s == kPlan ? PlanNow(k) : Balance(m, k);
-					const auto n = new News{ s, isThere, {}, t.empty() ? W(account::Explain(k, U8(m.where.host))) : t };
-					if (!PostMessageW(a_w, WM_NEWS, kPoweredOn, reinterpret_cast<LPARAM>(n))) {
-						delete n;
-					}
-				}).detach();
+		for (int i = 0; i < kSections; ++i) {
+			if (const auto s = static_cast<SectionOf>(i); TabOf(i) == tab && HasSection(s) && !std::exchange(g_opened[i], true)) {
+				Refresh(a_w, s);
 			}
 		}
 	}
@@ -622,8 +660,9 @@
 				AccountNow(L"Asking for a code...");
 				std::thread(ConnectAccount, a_w, isThere).detach();
 			} else {
-				CredDeleteW(OfAccount().Safe().c_str(), CRED_TYPE_GENERIC, 0);
-				AccountNow(L"Disconnected on this PC. To cancel it on your account too, open " + OfAccount().where.host + L"/games.");
+				AccountNow(L"Disconnecting...");
+				TurnOn(g_part[kAccount].three, false);
+				std::thread(DisconnectAccount, a_w, isThere).detach();
 			}
 		}
 	}
@@ -686,8 +725,9 @@
 	void Paint(const DRAWITEMSTRUCT& a_d)
 	{
 		const int id = static_cast<int>(a_d.CtlID);
-		const bool menu = id >= MENU, here = menu && id - MENU == g_sectionOf, dim = a_d.itemState & ODS_DISABLED, background = a_d.itemState & ODS_SELECTED;
-		const bool strong = !menu && (id % 100 == ONE || id % 100 == UNDERSTOOD) && !dim;
+		const bool menu = id >= MENU, here = menu && id - MENU == TabOf(g_sectionOf), dim = a_d.itemState & ODS_DISABLED, background = a_d.itemState & ODS_SELECTED;
+		const bool one = id % 100 == ONE && (id >= (kMicrophone + 1) * 100 || InUse(static_cast<SectionOf>(id / 100 - 1)));  // of the three services, only the one in use stands out
+		const bool strong = !menu && (one || id % 100 == UNDERSTOOD) && !dim;
 		auto r = a_d.rcItem;
 		if (a_d.CtlType == ODT_COMBOBOX) {  // a name of the open list
 			if (a_d.itemID != static_cast<UINT>(-1)) {
@@ -781,7 +821,7 @@
 					const auto f = GetFocus();
 					const int n = f ? GetDlgCtrlID(f) : 0;
 					const bool button = f && (GetWindowLongPtrW(f, GWL_STYLE) & BS_TYPEMASK) == BS_OWNERDRAW && n % 100 != FIELD;
-					const auto target = button ? f : g_part[g_sectionOf].one;
+					const auto target = button ? f : g_part[f && f == g_part[kKey].field ? kKey : g_sectionOf].one;
 					if (IsWindowEnabled(target) && IsWindowVisible(target)) {
 						SendMessageW(a_w, WM_COMMAND, static_cast<WPARAM>(GetDlgCtrlID(target)), reinterpret_cast<LPARAM>(target));
 					}
@@ -807,9 +847,12 @@
 					PlanScreen(n->text);
 					if (a_wp == kFirstOne) {
 						Display(a_w, kPlan);
-						for (const auto h : g_part[kPlan].everyone) {
-							ShowWindow(h, SW_HIDE);
+						for (const auto& p : g_part) {
+							for (const auto h : p.everyone) {
+								ShowWindow(h, SW_HIDE);
+							}
 						}
+						InvalidateRect(a_w, nullptr, TRUE);
 						for (const auto h : g_welcomed) {
 							ShowWindow(h, SW_SHOW);
 						}
@@ -863,6 +906,12 @@
 					InflateRect(&m, P(8), P(6));
 					FillRect(dc, &m, g_box);
 					Frame(dc, m, IsWindowEnabled(c) ? EDGE : DIM);
+					const auto line = CreateSolidBrush(g_terminal ? DIM : EDGE);
+					for (const int y : g_between) {
+						const RECT l{ m.left, y, m.right, y + 1 };
+						FillRect(dc, &l, line);
+					}
+					DeleteObject(line);
 				}
 				if (g_terminal) {
 					const auto line = CreateSolidBrush(TEXTS);
@@ -911,7 +960,8 @@
 				const auto h = reinterpret_cast<HWND>(a_lp);
 				const bool box = a_m != WM_CTLCOLORSTATIC || h == g_part[kKey].field;  // a dimmed field asks for its color as if it were text
 				const bool weak = std::any_of(std::begin(g_part), std::end(g_part), [&](const Part& p) { return p.explain == h; });
-				SetTextColor(dc, weak ? WEAK : TEXTS);
+				const bool sentence = reinterpret_cast<HFONT>(SendMessageW(h, WM_GETFONT, 0, 0)) == g_font;
+				SetTextColor(dc, weak ? READING_WEAK : sentence ? READING : TEXTS);
 				if (g_terminal && !box) {
 					SetBkMode(dc, TRANSPARENT);
 					Fit(dc, h);
@@ -953,7 +1003,6 @@
 		MakeGroup();
 		const INITCOMMONCONTROLSEX cc{ sizeof(cc), ICC_PROGRESS_CLASS | ICC_STANDARD_CLASSES };
 		InitCommonControlsEx(&cc);
-		g_dpi = static_cast<int>(GetDpiForSystem());
 		{  // the look comes in the request, and stays the same until it closes
 			std::scoped_lock l(g_menuGuard);
 			const auto i = a_request.find(L'\n');
@@ -963,12 +1012,17 @@
 			}
 		}
 		Dress();
+		// Three services one below the other: on a small screen everything shrinks a little, so the window always fits.
+		const int height = (g_terminal ? 126 : 82) + 254 + 206 + (HasSection(kAccount) ? 206 : 0);
+		RECT screen{};
+		SystemParametersInfoW(SPI_GETWORKAREA, 0, &screen, 0);
+		g_dpi = std::clamp(MulDiv(static_cast<int>(screen.bottom - screen.top), 96, height + 40), 72, static_cast<int>(GetDpiForSystem()));
 		g_background = Background();
 		g_brushSide = CreateSolidBrush(SIDE);
 		g_box = CreateSolidBrush(BOX);
 		const auto letter = [](int a_t, int a_weight, const wchar_t* a_f) { return CreateFontW(-P(a_t), 0, 0, 0, a_weight, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, a_f); };
-		const auto* kind = g_terminal ? L"Bahnschrift SemiCondensed" : L"Segoe UI";
-		g_font = letter(g_terminal ? 16 : 14, FW_NORMAL, kind);
+		const auto* kind = g_terminal ? L"Bahnschrift SemiCondensed" : L"Segoe UI";  // the titles; what is read as a sentence is always the plain one
+		g_font = letter(14, FW_NORMAL, L"Segoe UI");
 		g_strong = letter(g_terminal ? 19 : 16, FW_SEMIBOLD, kind);
 		const auto title = letter(22, FW_SEMIBOLD, kind), code = letter(28, FW_SEMIBOLD, L"Consolas");
 		WNDCLASSW c{};
@@ -978,7 +1032,7 @@
 		c.hCursor = LoadCursorW(nullptr, IDC_ARROW);
 		c.hIcon = IconOf(GetSystemMetrics(SM_CXICON));
 		RegisterClassW(&c);
-		RECT r{ 0, 0, P(g_terminal ? 536 : 716), P(g_terminal ? 440 : 400) };
+		RECT r{ 0, 0, P(g_terminal ? 536 : 716), P(height) };
 		constexpr DWORD STYLE = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
 		AdjustWindowRectExForDpi(&r, STYLE, FALSE, 0, static_cast<UINT>(g_dpi));
 		const int lw = r.right - r.left, lh = r.bottom - r.top;
@@ -1002,15 +1056,15 @@
 		constexpr DWORD BUTTON = WS_TABSTOP | BS_OWNERDRAW;
 		for (int i = 0; i < kSections; ++i) {
 			std::vector<HWND> x;
-			g_windowMenu[i] = make(x, L"BUTTON", NAMES[i], BUTTON, 8, 92 + (i - (i > kAccount && !HasSection(kAccount))) * 42, 180, 36, MENU + i, g_font);
+			g_windowMenu[i] = make(x, L"BUTTON", TabName(i), BUTTON, 8, 92 + (i == kMicrophone) * 42, 180, 36, MENU + i, g_font);
 		}
 		if (g_terminal) {  // each tab as wide as its name, and what is left shared out, with no gap between them
 			const auto dc = GetDC(w);
 			const auto before = SelectObject(dc, g_strong);
 			int l[kSections]{}, leftOver = P(X + L) - P(X), howMany = 0;
 			for (int i = 0; i < kSections; ++i) {
-				if (HasSection(static_cast<SectionOf>(i))) {
-					std::wstring t = NAMES[i];
+				if (IsTab(i)) {
+					std::wstring t = TabName(i);
 					CharUpperW(t.data());
 					SIZE q{};
 					GetTextExtentPoint32W(dc, t.c_str(), static_cast<int>(t.size()), &q);
@@ -1029,39 +1083,55 @@
 				}
 			}
 		}
-		const auto sectionOf = [&](SectionOf a_s, const wchar_t* a_explain, int a_y, const wchar_t* a_one, const wchar_t* a_two, const wchar_t* a_three, int a_l) {
+		const auto buttons = [&](SectionOf a_s, int a_y, const wchar_t* a_one, const wchar_t* a_two, const wchar_t* a_three, int a_l, int a_state) {
 			auto& p = g_part[a_s];
 			const int n = (a_s + 1) * 100;
-			if (!g_terminal) {
-				make(p.everyone, L"STATIC", NAMES[a_s], 0, X, 20, L, 32, 0, title);
-			}
-			a_y += Y;
-			p.explain = make(p.everyone, L"STATIC", a_explain, SS_NOPREFIX, X, 58 + Y, L, a_s == kMicrophone ? 24 : a_s == kAccount ? 56 : 62, 0, g_font);
 			p.one = make(p.everyone, L"BUTTON", a_one, BUTTON, X, a_y, a_l, 36, n + ONE, g_font);
 			p.two = make(p.everyone, L"BUTTON", a_two, BUTTON, X + a_l + 10, a_y, 130, 36, n + TWO, g_font);
 			p.three = make(p.everyone, L"BUTTON", a_three, BUTTON, X + a_l + 150, a_y, 130, 36, n + THREE, g_font);
-			p.stateOf = make(p.everyone, L"STATIC", L"", SS_NOPREFIX, X, a_y + 52, L, a_s == kMicrophone ? 54 : 62, 0, g_font);
+			p.stateOf = make(p.everyone, L"STATIC", L"", SS_NOPREFIX, X, a_y + a_state, L, a_s == kMicrophone ? 54 : 40, 0, g_font);
 		};
-		auto& key = g_part[kKey];
-		key.field = make(key.everyone, L"EDIT", L"", WS_TABSTOP | ES_PASSWORD | ES_AUTOHSCROLL, X + 8, 128 + Y, L - 16, 20, 100 + FIELD, g_font);
-		SetWindowSubclass(key.field, Field, 1, 0);
-		sectionOf(kKey, L"", 170, L"Save", L"Test", L"Remove", 130);
-		sectionOf(kPlan, L"Use the ChatGPT plan you already have, instead of a key. You sign in on OpenAI's own page, in your browser. This PC keeps only the connection, locked to your Windows user.", 134, L"Continue with ChatGPT", L"Manage Usage", L"Disconnect", 180);
-		g_part[kAccount].code = make(g_part[kAccount].everyone, L"STATIC", L"", SS_NOPREFIX, X, 116 + Y, L, 40, 0, code);
-		sectionOf(kAccount, L"", 170, L"Connect", L"Open the page", L"Disconnect", 130);
+		if (!g_terminal) {
+			make(g_part[kKey].everyone, L"STATIC", TabName(kKey), 0, X, 20, L, 32, 0, title);
+			make(g_part[kMicrophone].everyone, L"STATIC", TabName(kMicrophone), 0, X, 20, L, 32, 0, title);
+		}
+		// One service below the other: name, explanation, what it needs, how it is.
+		int y = 60 + Y;
+		const auto service = [&](SectionOf a_s, const wchar_t* a_explain, const wchar_t* a_one, const wchar_t* a_two, const wchar_t* a_three, int a_l) {
+			auto& p = g_part[a_s];
+			if (a_s != kKey && HasSection(a_s)) {
+				g_between.push_back(P(y - 16));
+			}
+			p.name = make(p.everyone, L"STATIC", NAMES[a_s], SS_NOPREFIX, X, y, a_s == kAccount ? 250 : L, 24, 0, g_strong);
+			p.explain = make(p.everyone, L"STATIC", a_explain, SS_NOPREFIX, X, y + 34, L, 42, 0, g_font);
+			if (a_s == kKey) {
+				p.field = make(p.everyone, L"EDIT", L"", WS_TABSTOP | ES_PASSWORD | ES_AUTOHSCROLL, X + 8, y + 94, L - 16, 20, 100 + FIELD, g_font);
+				SetWindowSubclass(p.field, Field, 1, 0);
+				y += 48;
+			}
+			if (a_s == kAccount) {
+				p.code = make(p.everyone, L"STATIC", L"", SS_NOPREFIX | SS_RIGHT, X + 250, y - 6, L - 250, 32, 0, code);
+			}
+			buttons(a_s, y + 86, a_one, a_two, a_three, a_l, 48);
+			y += 206;
+		};
+		service(kKey, L"", L"Save", L"Test", L"Remove", 130);
+		service(kPlan, L"The ChatGPT plan you already have, instead of a key. You sign in on OpenAI's own page, and this PC keeps only the connection.", L"Continue with ChatGPT", L"Manage Usage", L"Disconnect", 192);
+		service(kAccount, L"", L"Connect", L"Open the page", L"Disconnect", 130);
 		auto& mic = g_part[kMicrophone];
-		mic.field = make(mic.everyone, L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS, X, 90 + Y, L, 300, 400 + FIELD, g_font);
+		mic.field = make(mic.everyone, L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS, X, 102 + Y, L, 300, 400 + FIELD, g_font);
 		SendMessageW(mic.field, CB_SETITEMHEIGHT, static_cast<WPARAM>(-1), P(24));
 		SendMessageW(mic.field, CB_SETITEMHEIGHT, 0, P(28));
 		SetWindowSubclass(mic.field, Choice, 1, 0);
-		g_barLevel = make(mic.everyone, PROGRESS_CLASSW, L"", PBS_SMOOTH, X, 134 + Y, L, 12, 0, g_font);
+		g_barLevel = make(mic.everyone, PROGRESS_CLASSW, L"", PBS_SMOOTH, X, 156 + Y, L, 12, 0, g_font);
 		SetWindowTheme(g_barLevel, L"", L"");
 		SetWindowLongPtrW(g_barLevel, GWL_EXSTYLE, 0);
 		SendMessageW(g_barLevel, PBM_SETRANGE32, 0, 100);
 		SendMessageW(g_barLevel, PBM_SETBARCOLOR, 0, ACCENT);
 		SendMessageW(g_barLevel, PBM_SETBKCOLOR, 0, BOX);
-		sectionOf(kMicrophone, L"Your voice stays in this PC and is never saved to a file.", 164, L"Test", L"Play it back", L"Windows sound", 130);
-		g_iHeard = make(mic.everyone, L"STATIC", L"", SS_NOPREFIX, X, 272 + Y, L, g_terminal ? 98 : 110, 0, g_font);
+		mic.explain = make(mic.everyone, L"STATIC", L"Your voice stays in this PC and is never saved to a file.", SS_NOPREFIX, X, 62 + Y, L, 24, 0, g_font);
+		buttons(kMicrophone, 192 + Y, L"Test", L"Play it back", L"Windows sound", 130, 52);
+		g_iHeard = make(mic.everyone, L"STATIC", L"", SS_NOPREFIX, X, 314 + Y, L, 110, 0, g_font);
 		make(g_welcomed, L"STATIC", L"You're using your ChatGPT plan", 0, X, 20 + Y * 3, L, 32, 0, title);
 		make(g_welcomed, L"STATIC", L"What your characters say now uses your ChatGPT plan. This app charges nothing on top of it. You can manage usage in ChatGPT settings, or with the Manage Usage button here.", SS_NOPREFIX, X, 62 + Y * 3, L, 84, 0, g_font);
 		make(g_welcomed, L"BUTTON", L"Got it", BUTTON, X, 154 + Y * 3, 130, 36, 200 + UNDERSTOOD, g_font);
@@ -1070,7 +1140,7 @@
 		// Opened by the button of the menu: on top of the game, or it would be hidden behind it.
 		SetWindowPos(w, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
 		SetForegroundWindow(w);
-		SetFocus(g_sectionOf == kKey && IsWindowEnabled(key.field) ? key.field : IsWindowEnabled(g_part[g_sectionOf].one) ? g_part[g_sectionOf].one : g_windowMenu[g_sectionOf]);
+		SetFocus(g_sectionOf == kKey && IsWindowEnabled(g_part[kKey].field) ? g_part[kKey].field : IsWindowEnabled(g_part[g_sectionOf].one) ? g_part[g_sectionOf].one : g_windowMenu[TabOf(g_sectionOf)]);
 		ReleaseMutex(single);
 		MSG g;
 		while (GetMessageW(&g, nullptr, 0, 0) > 0) {

@@ -22,10 +22,10 @@ The game starts the program and keeps it open while it runs:
 
 | Section | What it is for |
 |---|---|
-| `key` | Saving and testing the key of the service in `Model.url`. It goes to the Windows Credential Manager. It never travels over this link, and the game never sees it. |
-| `plan` | Signing in with a ChatGPT plan, seeing its usage, signing out. |
+| `key` | First on the page of the AI services. Saving and testing the key of the service in `Model.url`. It goes to the Windows Credential Manager. It never travels over this link, and the game never sees it. |
+| `plan` | On the same page, below the key. Signing in with a ChatGPT plan, seeing its usage, signing out. |
 | `microphone` | Picking the microphone and testing it: the volume as they speak, what was understood, and the sound played back. The sound stays in memory. |
-| `service` | The one of the three that the settings need: `plan` when `Model.kind` is `chatgpt`, else `key`. |
+| `service` | The page of the AI services, at the one that the settings need: `plan` when `Model.kind` is `chatgpt`, else `key`. |
 
 Send the `Model.*` and `Microphone.*` settings, so the window talks about the same service and hears as the game does. These change how it looks:
 

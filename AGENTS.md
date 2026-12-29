@@ -26,7 +26,7 @@ Read this before changing anything. It is written so that you can start without 
 | `program/dictation.h` | The microphone, when to stop, speech recognition |
 | `program/formats.h` | The three formats a service may speak, and why it refused |
 | `program/chatgpt.h` | Signing in with a ChatGPT plan: the address, the proof, the file that keeps it |
-| `program/window.h` | The only window: key, plan, account and microphone are sections of it |
+| `program/window.h` | The only window, with two tabs: the AI service (key, plan and account together) and the microphone |
 | `program/microphone_window.h` | The microphone section |
 | `program/account.h` | The optional account service. Only in a build with `account` |
 | `program/timbre.h` | Correcting the timbre of the voice |
