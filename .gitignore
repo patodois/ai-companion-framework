@@ -1,0 +1,11 @@
+build/
+*.obj
+*.pdb
+*.log
+*.csv
+.vs/
+# never here: recordings, voices, models, keys
+*.wav
+*.gguf
+settings.local.ini
+.env

@@ -1,0 +1,144 @@
+# The link between a game and the framework
+
+Everything the framework knows about a game arrives through this link. Any program that can open a named pipe can use it, in any language. This page is version **1**.
+
+You do not have to use code from this repository to speak it. `comum/protocolo.h` is the same thing in C++, and `examples/talk.py` in Python.
+
+## Starting
+
+The game starts the program and keeps it open while it runs:
+
+    AICompanionFramework.exe /run <pid> /data <folder> /logs <folder> /characters <folder>
+
+| Argument | What it is | If left out |
+|---|---|---|
+| `/run` | The process id of the game. The program closes when that process ends. | required |
+| `/data` | The player's folder: `memory`, `voices`, `engine` and `settings.ini`. | `%LOCALAPPDATA%\AICompanionFramework` |
+| `/logs` | Where the log and the cost record go. | the data folder |
+| `/characters` | One folder per character, each with a `profile.txt`. | `characters` beside the program |
+
+`AICompanionFramework.exe /key <address> <model> /data <folder>` opens the window where the player saves a key for that service. The key goes to the Windows Credential Manager. It never travels over this link, and the game never sees it.
+
+The program opens two pipes. The game connects to both, `in` first:
+
+    \\.\pipe\AICompanionFramework-<pid>-in      game to framework
+    \\.\pipe\AICompanionFramework-<pid>-out     framework to game
+
+They are local: another computer cannot connect.
+
+## Messages
+
+Every message is five little-endian 32-bit numbers, then two blocks of bytes:
+
+| Number | Meaning |
+|---|---|
+| mark | always `0x43414946` |
+| type | see below |
+| id | which line it belongs to |
+| text size | up to 64 KB |
+| extra size | up to 16 MB |
+
+Then `text` and `extra`, with exactly those sizes. Text is UTF-8. Ignore a type you do not know: new types may appear without a new version.
+
+The game chooses the `id` of each line and never repeats one while it runs. A new line cancels the one before it. Throw away anything that comes back with an older id.
+
+## Hello, and the version
+
+The first message must be type 21, with the version in `id`:
+
+| Field | From the game | From the framework |
+|---|---|---|
+| id | `1` | the version of the framework |
+| text | the name of your program, for the log | `AI Companion Framework` |
+| extra | what never changes while the game runs, as `key=value` lines | empty, or why it will not work |
+
+If the versions differ, or the first message is something else, the framework answers with the reason in `extra` and closes. The version changes only when an older side would misunderstand a newer one.
+
+Keys for this message. All are optional, and without them the framework speaks of "a game" and nothing more:
+
+| Key | What it is |
+|---|---|
+| `World.name` | The name of the game, as in "the world of the game *name*". |
+| `World.feelings` | What `<feel:X>` accepts, such as `nice, mean`. Without it, the model is not told of `<feel>`. |
+| `World.languageNote` | One sentence added when the character does not speak English. |
+| `World.pictureNote` | What a picture of your game does not show well, so the model does not misread it. |
+| `World.memoryExample` | One example for the memory notes: `fact \|\| the words that prove it` (without the backslashes). |
+| `Words.<language>` | Common words of a language, separated by spaces, used to tell which language a short line is in. One line per language, in order of preference. If you send any, they replace the framework's own small lists. |
+
+## From the game
+
+| Type | Name | text | extra |
+|---|---|---|---|
+| 4 | Settings | `key=value` lines; each message replaces the last one | |
+| 3 | Prepare | the character the player is about to talk to; starts the voice | `0` = the game keeps running, anything else = it is paused, so there is time to prepare more recordings |
+| 1 | Line | what the player said | see *A line* |
+| 6 | Remark | what just happened, then byte `1F`, then the line your game would have said (may be empty) | the size of the recording, a line break, the recording as WAV (size `0` for none), then the same as a line |
+| 7 | Picture | `width height` | the pixels, blue, green, red, from the top, without padding; empty = no picture |
+| 2 | Forget | | the player loaded another save: stop what is going on |
+| 5 | Microphone | `1` start, `0` done speaking, `x` cancel; `id` is the number of this recording | names that may be spoken, one per line |
+
+### A line
+
+    <character>
+    <load>\t<playthrough>\t<memory item>\t<when>
+    \x01<something heard since the last line>
+    \x01<another one>
+    <the situation>
+
+- `character`: the name of its folder. Only `a-z`, `0-9`, `-` and `_`, up to 40.
+- `load`: a number that changes each time the player loads a save.
+- `playthrough`: a name for this playthrough, with the same letters. Memory is kept apart by it.
+- `memory item`: the last number received in a Memory message for this character, or `0`. Keep it in the save: that is how an older save goes back to what the character knew then.
+- `when`: date and place, as the character would put it in their notes.
+- Lines that start with byte `01`: what was said (`Name: words`) or happened (in parentheses) near the character.
+- Everything else is the situation: where they are, what is around them, a numbered list of what they can see. Free text. It is sent to the model as it is.
+
+A remark is a line nobody asked for: something happened, and the character may speak. The model never sees the line your game would have said. It goes only to the voice engine on the same PC, with its recording, as a guide for the intonation.
+
+## From the framework
+
+| Type | Name | text | extra |
+|---|---|---|---|
+| 11 | Speech | one sentence, for the subtitle | the voice as WAV, 16 bits, one channel; empty = subtitle only |
+| 17 | Gesture | `look player`, `look 3`, `emote yes`, `face sad`, `come player` | where in the next Speech it belongs, from `0` to `1` |
+| 14 | Action | `do follow`, `do attack 3`, `feel nice` | |
+| 19 | Look | `player`, `ahead`, `self`, `up`, `down`, `left`, `right` or `behind`: answer with a Picture with the same id within three seconds | |
+| 12 | End | the answer to this id is complete | |
+| 18 | No remark | this remark will not come; your game may say its own line | |
+| 13 | Notice | a short message for the player | |
+| 15 | Memory | the character; `id` is `load` | the number to keep in the save |
+| 16 | Dictation | what the player said to the microphone | why it failed, if it did |
+| 20 | Level | microphone volume from `0` to `100`; `-` = stopped listening, writing it down | |
+
+**Actions and gestures come from a language model. Check them.** Accept only what is on your list, and let your game's own rules decide whether it can happen.
+
+## Settings
+
+Send them right after the hello, and again when the player changes something. What is missing falls back to `settings.ini` in the data folder, then to `AICompanionFramework.ini` beside the program, then to the default.
+
+| Key | Default | What it does |
+|---|---|---|
+| `Model.url`, `Model.model` | DeepSeek | Any address that speaks the OpenAI chat format. |
+| `Model.language` | empty | The language the character speaks. Empty = the one the player writes in. |
+| `Model.temperature` | `1.0` | |
+| `Model.context` | `8000` | The most tokens one request may use. With a local model, the framework asks Ollama, LM Studio or llama.cpp how much the model was loaded with, never sends more than that, and tells the player once when it is less than this. |
+| `Model.costLog` | `1` | One line of numbers per request, on this PC. |
+| `Limits.perMinute`, `Limits.perSession` | `12`, `300` | Requests to the model. |
+| `Memory.enabled`, `Memory.aboutPlayer` | `1` | Memory, and the short summary of who the player is. |
+| `Game.actions` | `1` | Whether `<do:X>` exists. It also needs `Game.actionList`. |
+| `Game.actionList` | empty | What `<do:X>` accepts now, each with a short explanation, separated by commas. `{N}` stands for a number of the situation's list. |
+| `Game.actionNotes` | empty | What the player's words may mean for those actions. |
+| `Game.feelings` | `1` | Whether `<feel:X>` exists. It also needs `World.feelings`. |
+| `Game.sight` | `1` | Whether the character may ask to look. |
+| `Game.mirror`, `Game.lookAround` | `1` | Looking at themselves; up, down and to the sides. |
+| `Body.look`, `Body.come` | `0` | Glances, and walking up to the player. |
+| `Body.emotes`, `Body.faces` | empty | The gestures and expressions this body has, separated by commas. |
+| `Voice.device` | `gpu` | `gpu` or `cpu`. |
+| `Voice.gpu` | `0` | Priority on the graphics card: `0` only when idle, `1` below the game, `2` the same as the game. |
+| `Voice.temperature`, `Voice.maxSeconds` | `1.8`, `60` | |
+| `Voice.body` | empty | A folder inside the character's voice folder, for a character whose voice changes. |
+| `Microphone.enabled` | `0` | Off means it is never opened. |
+| `Microphone.engine`, `Microphone.device` | `best`, `cpu` | |
+| `Microphone.silence`, `Microphone.giveUp`, `Microphone.longest`, `Microphone.sensitivity` | `0`, `8`, `30`, `5` | Seconds of silence that end the recording (`0` = never), seconds before giving up when nobody speaks, the longest recording, and how loud speech must be. |
+
+What the model reads comes in this order: the fixed rules, built from the hello and the settings; the character's profile; the notes; the conversation; the situation. Change the settings only when something really changed: providers charge less for a beginning that stays the same.
