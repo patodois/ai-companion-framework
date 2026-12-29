@@ -26,7 +26,7 @@ Download [audio.cpp](https://github.com/0xShug0/audio.cpp/releases) for Windows.
 | SHA-256 | `e8a2402b50341b12316f94e78afd8b69d38010c5d3ba3878d64ca8f9ea90a930` |
 | Engine | [audio.cpp 0.9.9](https://github.com/0xShug0/audio.cpp/releases/tag/v0.9.9), the Windows `vulkan` zip |
 
-Download the file and rename it to `voice.gguf`. It speaks English best. It copies the recordings in the character's voice folder, and nothing is uploaded.
+Download the file and rename it to `voice.gguf`. It was only tested in English. It copies the recordings in the character's voice folder, and nothing is uploaded.
 
 **To use another one**, write it in `settings.ini`, in the player's folder:
 
@@ -46,7 +46,6 @@ Put one or more of these in `engine\speech`, without changing the start of the n
 |---|---|---|---|---|
 | `cohere-transcribe-2.0-nano-q8_0.gguf` | 0.5 GB | English, Portuguese, Spanish, French, German, Italian, Polish, Chinese, Japanese, Korean | Apache 2.0 | `cohere_asr2` |
 | `parakeet-tdt-0.6b-v3-q8_0.gguf` | 0.9 GB | English, Portuguese, Spanish, French, German, Italian, Polish, Russian | CC BY 4.0 | `parakeet_tdt` |
-| `moonshine-streaming-small-q8_0.gguf` | 0.3 GB | English | MIT | `moonshine_asr` |
 
 The game can send the names of its world with each recording. Words that come out a letter or two away from one of them are corrected. Cohere Transcribe also gets the list before it listens, which only newer versions of audio.cpp use.
 

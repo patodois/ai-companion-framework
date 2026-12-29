@@ -965,7 +965,7 @@ namespace
 
 	// ------------------------------------------------------------ transcription (the same engine, another process)
 	// The models the program knows, from the best to the lightest. Measured on 40 lines of the protagonist, on the processor:
-	// word errors 3.3%, 4.2% and 5.1%, in 0.27, 0.34 and 0.18 s per line. The one from Windows missed 54%.
+	// word errors 3.3% and 4.2%, in 0.27 and 0.34 s per line. The one from Windows missed 54%.
 	struct Scribe
 	{
 		const wchar_t *file, *family;
@@ -974,7 +974,6 @@ namespace
 	constexpr Scribe SCRIBES[]{
 		{ L"cohere-transcribe-2", L"cohere_asr2", "en pt es fr de it pl zh ja ko" },
 		{ L"parakeet-tdt", L"parakeet_tdt", "en pt es fr de it pl ru" },
-		{ L"moonshine-streaming", L"moonshine_asr", "en" },
 	};
 
 	struct Chosen
