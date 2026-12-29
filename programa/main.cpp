@@ -1,12 +1,14 @@
 // AI Companion Framework: o programa que roda ao lado de um jogo. Nao sabe nada de nenhum jogo: tudo chega pela ligacao (comum/protocolo.h).
 //   sem argumentos      janela para guardar a chave do modelo no cofre do Windows
 //   /key <endereco> <modelo>  a mesma janela, para o servico escolhido no jogo; com /account <nome deste mod>, liga este PC a conta do jogador
+//   /microphone  janela para escolher o microfone e testar; com /settings "<Microphone.x=y, um por linha>", os ajustes do jogo
 //   /run <pid do jogo>  liga a voz, espera as frases do jogo, chama o modelo e devolve as falas
 //   Os dois aceitam /data <pasta>: memoria, vozes e settings.ini. /run aceita ainda /logs <pasta> e /characters <pasta dos perfis>.
 // A chave so existe no cofre do Windows e no cabecalho enviado ao endereco do modelo. Nunca vai para log.
 #define NOMINMAX
 #include <winsock2.h>
 #include <Windows.h>
+#include <commctrl.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <wincred.h>
@@ -46,6 +48,7 @@
 #pragma comment(lib, "gdi32")
 #pragma comment(lib, "shell32")
 #pragma comment(lib, "ole32")
+#pragma comment(lib, "comctl32")
 
 namespace fs = std::filesystem;
 using namespace std::string_literals;
@@ -937,6 +940,29 @@ namespace
 
 	// ------------------------------------------------------------ microfone
 	// Desligado no menu, nem abre. Abre quando o jogador pede e fecha quando ele solta, se cala ou desiste. O som fica na memoria e some depois de escrito.
+	ditado::Escuta ComoOuvir()
+	{
+		const auto n = [](const wchar_t* k, const wchar_t* d) { return static_cast<float>(_wtof(Ini(L"Microphone", k, d).c_str())); };
+		return { n(L"silence", L"0"), n(L"giveUp", L"8"), n(L"longest", L"30"), n(L"sensitivity", L"5") };
+	}
+	UINT Entrada() { return ditado::QualEntrada(ditado::Entradas(), Ini(L"Microphone", L"input", L"")); }
+	// So nas provas (prova-microfone.py): um arquivo no lugar do microfone.
+	std::optional<util::Wav> ArquivoDeProva()
+	{
+		const auto p = Ini(L"Microphone", L"file", L"");
+		return p.empty() ? std::nullopt : util::LeWav(util::Le(p).value_or(""));
+	}
+	// Volta quem escreveu.
+	const char* Escreve(const Escolhido& a_escriba, const std::vector<std::int16_t>& a_fala, const std::string& a_lingua, std::string& a_texto, std::string& a_erro)
+	{
+		if (EscreveLocal(a_escriba, a_fala, a_lingua, a_texto)) {
+			return "o modelo local";
+		}
+		const auto o = ditado::Escreve(a_fala, U8(Ini(L"Model", L"language", L"")));
+		a_texto = U8(o.texto);
+		a_erro = o.ok ? "" : "No speech recognition is installed for this language.";
+		return "o Windows";
+	}
 	void Microfone(std::uint32_t a_id, const std::string& a_ordem, const std::string& a_nomes)
 	{
 		static std::mutex uma;  // uma escuta de cada vez: a nova espera a anterior terminar de escrever
@@ -967,15 +993,11 @@ namespace
 					LigaEscriba(escriba);
 				}
 			});
-			const auto numero = [](const wchar_t* k, const wchar_t* d) { return static_cast<float>(_wtof(Ini(L"Microphone", k, d).c_str())); };
-			const ditado::Escuta como{ numero(L"silence", L"0"), numero(L"giveUp", L"8"), numero(L"longest", L"30"), numero(L"sensitivity", L"5") };
+			const auto como = ComoOuvir();
 			ditado::Voz voz(como.sensivel);
 			bool tem = false;
-			std::optional<util::Wav> prova;  // so nas provas (prova-microfone.py): um arquivo no lugar do microfone
-			if (const auto p = Ini(L"Microphone", L"file", L""); !p.empty()) {
-				prova = util::LeWav(util::Le(p).value_or(""));
-			}
-			const auto som = ditado::Grava(*s, tem, como, voz, [&](int a_n) { Volta(canal::kNivel, a_id, std::to_string(a_n)); }, prova ? &prova->amostras : nullptr);
+			const auto prova = ArquivoDeProva();
+			const auto som = ditado::Grava(*s, tem, como, voz, [&](int a_n) { Volta(canal::kNivel, a_id, std::to_string(a_n)); }, prova ? WAVE_MAPPER : Entrada(), prova ? &prova->amostras : nullptr);
 			Volta(canal::kNivel, a_id, "-");
 			int pico = 0;
 			for (const auto a : som) {
@@ -997,13 +1019,7 @@ namespace
 			} else {
 				const auto fala = voz.Corta(som);
 				aquece.join();
-				quem = "o modelo local";
-				if (!EscreveLocal(escriba, fala, lingua, texto)) {
-					quem = "o Windows";
-					const auto o = ditado::Escreve(fala, U8(Ini(L"Model", L"language", L"")));
-					texto = U8(o.texto);
-					erro = o.ok ? "" : "No speech recognition is installed for this language.";
-				}
+				quem = Escreve(escriba, fala, lingua, texto, erro);
 				texto = ditado::Nomes(texto, nomes);
 				erro = texto.empty() && erro.empty() ? "I did not catch that." : erro;
 			}
@@ -1131,8 +1147,12 @@ namespace
 		int segundos;       // de fala em uma resposta
 		int Tokens() const { return segundos * 15 / 3 + 60; }  // 15 letras por segundo; a folga e das etiquetas
 	};
+	bool Fala() { return Ini(L"Body", L"speech", L"1") != L"0"; }
 	Folego FolegoDaVoz()
 	{
+		if (!Fala()) {
+			return { 220, 12 };  // so etiquetas
+		}
 		return { static_cast<std::size_t>(std::clamp(_wtoi(Ini(L"Voice", L"maxSentence", L"220").c_str()), 60, 440)), std::clamp(_wtoi(Ini(L"Voice", L"maxSeconds", L"60").c_str()), 10, PorConta() ? conta::SEGUNDOS : 300) };
 	}
 
@@ -1197,8 +1217,37 @@ namespace
 	}
 	bool Enxerga() { return Ini(L"Game", L"sight", L"1") == L"1"; }
 
+	// Um animal, por exemplo: entende pouco, nao fala, e responde so com etiquetas. Sem voz, sem legenda, sem notas de memoria.
+	std::string RegrasSemFala()
+	{
+		const auto jogo = DoJogo(L"name"), acoes = U8(Ini(L"Game", L"actionList", L"")), gestos = U8(Ini(L"Body", L"emotes", L""));
+		std::string s = "You are an animal who lives beside the player inside the world of " + (jogo.empty() ? "a game"s : "the game " + jogo) + ". Who you are is described below.\n"
+			"- You cannot speak. Answer only with the tags listed here: no words, no sounds written out, no descriptions.\n"
+			"- You do not follow sentences. In any language, you know your name, the simple orders behind the tags below, and everyday words an animal learns by hearing them often. Of everything else you catch only the tone: kind, playful, sad, afraid, angry, in a hurry. Answer the tone.\n"
+			"- You know nothing of plans, reasons, money, machines, the past or the future.\n"
+			"- The [Situation] note is what you see, hear and smell right now. A [Moment] note comes when nobody has called you, but something caught your attention.\n"
+			"- Curly braces mark a blank: put one of its values there and leave the braces out. {N} is the number of someone or something in the [Situation] list.\n";
+		if (!gestos.empty()) {
+			s += "- <emote:{X}> is how you answer. One in every reply, the one that fits best. {X} is one of: " + gestos + ".\n";
+		}
+		if (Ini(L"Body", L"look", L"0") == L"1") {
+			s += "- <look:{X}> turns your head. {X} is player or {N}. Use it when something else holds your attention.\n";
+		}
+		if (Ini(L"Body", L"come", L"0") == L"1") {
+			s += "- <come:player> brings you up to the player. Use it when they call you, or when you want to be close.\n";
+		}
+		if (!acoes.empty() && Ini(L"Game", L"actions", L"1") == L"1") {
+			s += "- <do:{X}> obeys an order. Only when the player clearly wants it now, not when they merely speak of it. One per reply. {X} is one of:\n  " + acoes + ".\n"
+			     "  If what they want is not in the list, you do not see it: answer with an emote alone.\n";
+		}
+		return s;
+	}
+
 	std::string Regras(const std::string& a_quem)
 	{
+		if (!Fala()) {
+			return RegrasSemFala();
+		}
 		const bool fala = TemVoz(a_quem);
 		const auto jogo = DoJogo(L"name");
 		std::string s = "You are talking with the player inside the world of " + (jogo.empty() ? "a game"s : "the game " + jogo) + ". " +
@@ -1524,6 +1573,14 @@ namespace
 			g_paraVoz.Poe({ canal::kFim, a_q.id, {}, {} });
 			return;
 		}
+		if (m.conta && !Fala()) {  // o servidor ainda nao tem estas regras
+			if (comenta) {
+				return desiste();
+			}
+			Volta(canal::kAviso, a_q.id, "Your account does not work with animals yet. Choose another service in the menu to talk to them.");
+			g_paraVoz.Poe({ canal::kFim, a_q.id, {}, {} });
+			return;
+		}
 		if (m.conta && LeChave(m).empty()) {
 			Volta(canal::kAviso, a_q.id, "This PC is not connected to your account yet. Connect it with the AI Key button in the menu.");
 			g_paraVoz.Poe({ canal::kFim, a_q.id, {}, {} });
@@ -1531,8 +1588,10 @@ namespace
 		}
 		if (m.PrecisaChave() && LeChave(m).empty()) {
 			Volta(canal::kAviso, a_q.id, "No API key yet. Add one with the AI Key button in the menu.");
-			g_paraVoz.Poe({ canal::kFala, a_q.id, "I do hear you, but I seem to have mislaid my train of thought.", quem + "/calm" });
-			g_paraVoz.Poe({ canal::kFala, a_q.id, "Somebody will have to give me a key before I can hold a proper conversation.", quem + "/calm" });
+			if (Fala()) {
+				g_paraVoz.Poe({ canal::kFala, a_q.id, "I do hear you, but I seem to have mislaid my train of thought.", quem + "/calm" });
+				g_paraVoz.Poe({ canal::kFala, a_q.id, "Somebody will have to give me a key before I can hold a proper conversation.", quem + "/calm" });
+			}
 			g_paraVoz.Poe({ canal::kFim, a_q.id, {}, {} });
 			return;
 		}
@@ -1563,15 +1622,19 @@ namespace
 			sabe = memoria::Ate(c.itens, c.ultimo);
 		}
 		// As notas so mudam junto com o corte da conversa; ate la o comeco do pedido e sempre o mesmo.
-		const auto notas = Lembrar() ? memoria::Bloco(sabe, Retrato()) : std::string{};
+		const bool fala = Fala();
+		const auto notas = fala && Lembrar() ? memoria::Bloco(sabe, Retrato()) : std::string{};
+		if (!fala && sabe.trocas.size() > 6) {  // um animal so guarda o que acabou de acontecer
+			sabe.trocas.erase(sabe.trocas.begin(), sabe.trocas.end() - 6);
+		}
 		const auto msg = [](const char* a_quem, const std::string& a_t) { return "{\"role\":\"" + std::string(a_quem) + "\",\"content\":" + json::Aspas(a_t) + "}"; };
 		const auto folego = FolegoDaVoz();
 		const auto lingua = NomeDaLingua(sabe.trocas, comenta ? std::string{} : a_q.texto);
-		const auto ultima = std::string(memoria::Ouvido(momento.ouvido) + (situacao.empty() ? "" : "[Situation: " + situacao + (Retrato() ? DESCONHECE : "") + "]\n") + NotaDaLingua(lingua) + (comenta ? PedidoDeComentario(a_q.texto) : "Player: " + a_q.texto));
+		const auto ultima = std::string(memoria::Ouvido(momento.ouvido) + (situacao.empty() ? "" : "[Situation: " + situacao + (fala && Retrato() ? DESCONHECE : "") + "]\n") + (fala ? NotaDaLingua(lingua) : "") + (comenta ? PedidoDeComentario(a_q.texto) : "Player: " + a_q.texto));
 		const auto comeco = msg("system", Regras(quem) + "\n" + LeArquivo(g_quemSao / quem / "profile.txt") + (notas.empty() ? "" : "\n\n" + notas));
 		std::vector<std::string> antes;
 		for (const auto& t : sabe.trocas) {
-			antes.push_back("," + msg("user", memoria::Ouvido(t.ouvido) + (t.quando.empty() ? "" : "[" + t.quando + "]\n") + "Player: " + t.jogador) + "," + msg("assistant", t.companheiro));
+			antes.push_back("," + msg("user", memoria::Ouvido(t.ouvido) + (t.quando.empty() || !fala ? "" : "[" + t.quando + "]\n") + "Player: " + t.jogador) + "," + msg("assistant", t.companheiro));
 		}
 		// Nunca passar do contexto combinado com quem serve o modelo: saem quatro de cada vez, para o comeco do pedido nao mudar a toda hora.
 		const auto monta = [&](const std::string& a_fim, std::size_t a_letrasDoFim, int a_reserva) {
@@ -1671,7 +1734,9 @@ namespace
 							primeiro = primeiro > 0 ? primeiro : static_cast<double>(GetTickCount64() - agora) / 1000.0;
 							dito += t;
 							for (auto& p : et.Mais(t)) {
-								if (olhar) {
+								if (!fala && (!p.etiqueta || p.texto.starts_with("see:") || p.texto.starts_with("voice:") || p.texto.starts_with("feel:"))) {
+									// quem nao fala nao diz nada, escreva o modelo o que escrever
+								} else if (olhar) {
 									depois += p.texto.size();
 								} else if (p.etiqueta && p.texto.starts_with("see:")) {
 									olhar = !olhou && Enxerga();
@@ -1690,6 +1755,7 @@ namespace
 								} else if ((p.texto.starts_with("look:") || p.texto.starts_with("emote:") || p.texto.starts_with("face:") || p.texto == "come:player") && gestos.size() < static_cast<std::size_t>(Frases::MARCAS)) {
 									fr.Marca(static_cast<int>(gestos.size()));
 									gestos.push_back(p.texto);
+									guarda += fala ? "" : "<" + p.texto + ">";
 								}
 							}
 						}
@@ -1811,7 +1877,7 @@ namespace
 			}
 		}
 		bool cheia = false;
-		if (!comenta && !memoria::SemEtiquetas(guarda).empty()) {  // um comentario volta depois, entre o que ele ouviu
+		if (!comenta && !(fala ? memoria::SemEtiquetas(guarda) : guarda).empty()) {  // um comentario volta depois, entre o que ele ouviu
 			std::scoped_lock l(g_cabecasTrava);
 			auto& c = g_cabecas[quem];
 			memoria::Item i;
@@ -1820,7 +1886,7 @@ namespace
 			i.jogador = memoria::UmaLinha(a_q.texto);
 			i.companheiro = memoria::UmaLinha(guarda);
 			Acrescenta(c, quem, std::move(i));
-			cheia = Lembrar() && (sabe.trocas.push_back({}), HoraDeResumir(sabe.trocas));
+			cheia = fala && Lembrar() && (sabe.trocas.push_back({}), HoraDeResumir(sabe.trocas));
 		}
 		if (codigo == 200 && m.onde.Local()) {  // agora o modelo esta aberto com certeza
 			VeContexto(m);
@@ -1862,7 +1928,9 @@ namespace
 		if (!util::IdCerto(quem) || a_q.texto.empty()) {
 			return Volta(canal::kFalhou, a_q.id, {});
 		}
-		Prepara(quem, false);
+		if (Fala()) {
+			Prepara(quem, false);
+		}
 		if (!dito.empty() && (!TemVoz(quem) || g_voz != 1)) {
 			Log("comentario: a voz ainda nao esta pronta; fica a do jogo");
 			return Volta(canal::kFalhou, a_q.id, {});
@@ -1914,6 +1982,15 @@ namespace
 		return true;
 	}
 
+	// Os motores que este programa abrir morrem junto com ele.
+	void CriaGrupo()
+	{
+		g_grupo = CreateJobObjectW(nullptr, nullptr);
+		JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim{};
+		lim.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+		SetInformationJobObject(g_grupo, JobObjectExtendedLimitInformation, &lim, sizeof(lim));
+	}
+
 	int Roda(DWORD a_pid)
 	{
 		std::error_code pasta;
@@ -1941,10 +2018,7 @@ namespace
 			WaitForSingleObject(jogo, INFINITE);
 			Fecha("o jogo fechou");
 		}).detach();
-		const auto grupo = CreateJobObjectW(nullptr, nullptr);
-		JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim{};
-		lim.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-		SetInformationJobObject(grupo, JobObjectExtendedLimitInformation, &lim, sizeof(lim));
+		CriaGrupo();
 		const auto m = LeModelo();
 		Log("ligado ao jogo %lu; modelo %s em %s; chave %s", a_pid, m.nome.c_str(), U8(m.onde.host).c_str(), !m.PrecisaChave() ? "nao precisa" : LeChave(m).empty() ? "falta" : "guardada");
 		{
@@ -1953,7 +2027,6 @@ namespace
 				fs::remove(d.path(), ec);
 			}
 		}
-		g_grupo = grupo;
 		std::thread(FioDoMotor).detach();
 		const auto liga = [](HANDLE a_h) { return ConnectNamedPipe(a_h, nullptr) || GetLastError() == ERROR_PIPE_CONNECTED; };
 		if (!liga(ida) || !liga(g_volta)) {
@@ -2002,7 +2075,9 @@ namespace
 				continue;
 			}
 			if (q.tipo == canal::kPrepara) {  // so abriu a caixa: quem esta falando continua
-				Prepara(q.texto, q.extra != "0");
+				if (Fala()) {
+					Prepara(q.texto, q.extra != "0");
+				}
 				std::thread([] { VeContexto(LeModelo()); }).detach();
 				continue;
 			}
@@ -2013,7 +2088,9 @@ namespace
 			}
 			q.texto = q.tipo == canal::kLinha ? memoria::SemSinais(q.texto) : q.texto;
 			if (q.tipo == canal::kLinha && !q.texto.empty() && util::IdCerto(q.extra.substr(0, q.extra.find('\n')))) {
-				Prepara(q.extra.substr(0, q.extra.find('\n')), false);
+				if (Fala()) {
+					Prepara(q.extra.substr(0, q.extra.find('\n')), false);
+				}
 				g_linhas.Poe(q);
 			}
 		}
@@ -2217,6 +2294,8 @@ namespace
 		}
 	}
 
+#include "janela_microfone.h"
+
 	int JanelaDaChave(HINSTANCE a_i)
 	{
 		SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
@@ -2305,6 +2384,7 @@ int WINAPI wWinMain(HINSTANCE a_i, HINSTANCE, PWSTR, int)
 		}
 		return nullptr;
 	};
+	const auto tem = [&](std::wstring_view a_o) { return n > 1 && std::any_of(a + 1, a + n, [&](const wchar_t* x) { return x == a_o; }); };
 	if (const auto d = depois(L"/data")) {
 		g_pessoal = d;
 	} else if (PWSTR local = nullptr; SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) {
@@ -2321,6 +2401,14 @@ int WINAPI wWinMain(HINSTANCE a_i, HINSTANCE, PWSTR, int)
 			g_menu[L"Model.kind"] = L"account";
 			g_mod = nome;
 		}
+	}
+	if (const auto s = depois(L"/settings")) {  // os do menu do jogo que valem para a janela, no formato da ligacao
+		for (auto& [k, v] : Linhas(U8(s))) {
+			g_menu[k] = std::move(v);
+		}
+	}
+	if (tem(L"/microphone")) {
+		return JanelaDoMicrofone(a_i);
 	}
 	if (const auto pid = depois(L"/run")) {
 		return Roda(static_cast<DWORD>(_wtoi(pid)));

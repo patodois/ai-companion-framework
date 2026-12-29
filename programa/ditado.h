@@ -3,7 +3,10 @@
 // Tudo neste PC: o som fica so na memoria, nunca vai para arquivo nem para a rede. O microfone so abre quando o jogador pede, e fecha sozinho.
 #include "../comum/pecas.h"
 
+#include <mmdeviceapi.h>
+#include <mmddk.h>
 #include <mmsystem.h>
+#include <propsys.h>
 #pragma warning(push)
 #pragma warning(disable : 4996)
 #include <sapi.h>
@@ -287,10 +290,71 @@ namespace ditado
 		return r;
 	}
 
-	// Grava do microfone padrao enquanto a_segura for verdade, ou ate a pessoa se calar. a_tem falso = nao ha microfone, ou o Windows negou.
+	// ---- os microfones deste PC
+	struct Entrada
+	{
+		std::wstring id, nome;  // o id e o do Windows: continua o mesmo quando se liga outro aparelho
+		UINT numero{ WAVE_MAPPER };
+	};
+	inline std::vector<Entrada> Entradas()
+	{
+		std::vector<Entrada> r;
+		const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
+		{
+			Com<IMMDeviceEnumerator> todos;
+			CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), todos.V());
+			for (UINT i = 0, n = waveInGetNumDevs(); i < n; ++i) {
+				WAVEINCAPSW c{};
+				if (waveInGetDevCapsW(i, &c, sizeof(c)) != MMSYSERR_NOERROR) {
+					continue;
+				}
+				Entrada e{ {}, c.szPname, i };  // este nome vem cortado em 31 letras
+				ULONG bytes = 0;
+				const auto h = reinterpret_cast<HWAVEIN>(static_cast<UINT_PTR>(i));
+				if (waveInMessage(h, DRV_QUERYFUNCTIONINSTANCEIDSIZE, reinterpret_cast<DWORD_PTR>(&bytes), 0) == MMSYSERR_NOERROR && bytes >= 4 && bytes < 4096) {
+					std::wstring id(bytes / 2, L'\0');
+					if (waveInMessage(h, DRV_QUERYFUNCTIONINSTANCEID, reinterpret_cast<DWORD_PTR>(id.data()), bytes) == MMSYSERR_NOERROR) {
+						e.id = id.c_str();
+					}
+				}
+				Com<IMMDevice> d;
+				Com<IPropertyStore> p;
+				constexpr PROPERTYKEY NOME{ { 0xa45c254e, 0xdf1c, 0x4efd, { 0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0 } }, 14 };  // PKEY_Device_FriendlyName
+				PROPVARIANT v{};
+				if (todos.p && !e.id.empty() && SUCCEEDED(todos->GetDevice(e.id.c_str(), &d.p)) && SUCCEEDED(d->OpenPropertyStore(STGM_READ, &p.p)) && SUCCEEDED(p->GetValue(NOME, &v))) {
+					if (v.vt == VT_LPWSTR && v.pwszVal && *v.pwszVal) {
+						e.nome = v.pwszVal;
+					}
+					PropVariantClear(&v);
+				}
+				r.push_back(std::move(e));
+			}
+		}
+		if (com) {
+			CoUninitialize();
+		}
+		return r;
+	}
+	// O escolhido, se ainda esta ligado; se nao, o padrao do Windows.
+	inline UINT QualEntrada(const std::vector<Entrada>& a_e, std::wstring_view a_id)
+	{
+		const auto i = std::find_if(a_e.begin(), a_e.end(), [&](const Entrada& e) { return !a_id.empty() && e.id == a_id; });
+		return i == a_e.end() ? WAVE_MAPPER : i->numero;
+	}
+
+	// O que o teste diz do volume. a_pico: 0 a 32767.
+	inline const wchar_t* Volume(int a_pico, std::size_t a_cortadas)
+	{
+		return a_pico < 200 ? L"No sound came in. Check that it is not muted." :
+		       a_cortadas > 40 ? L"Too loud: the sound is breaking up. Lower the microphone volume in Windows." :
+		       a_pico < 2500  ? L"Too quiet. Raise the microphone volume in Windows, or speak closer." :
+		                        L"Good volume.";
+	}
+
+	// Grava do microfone a_entrada enquanto a_segura for verdade, ou ate a pessoa se calar. a_tem falso = nao ha microfone, ou o Windows negou.
 	// a_nivel: dez vezes por segundo, o volume da voz.
 	template <class F>
-	std::vector<std::int16_t> Grava(const std::atomic<bool>& a_segura, bool& a_tem, const Escuta& a_e, Voz& a_voz, F&& a_nivel, const std::vector<std::int16_t>* a_prova = nullptr)
+	std::vector<std::int16_t> Grava(const std::atomic<bool>& a_segura, bool& a_tem, const Escuta& a_e, Voz& a_voz, F&& a_nivel, UINT a_entrada, const std::vector<std::int16_t>* a_prova = nullptr)
 	{
 		std::vector<std::int16_t> r;
 		const auto maximo = static_cast<std::size_t>(std::clamp(a_e.maximo, 3.0F, 60.0F) * TAXA);
@@ -317,7 +381,7 @@ namespace ditado
 		const auto ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 		WAVEFORMATEX f{ WAVE_FORMAT_PCM, 1, TAXA, TAXA * 2, 2, 16, 0 };
 		HWAVEIN h = nullptr;
-		if (waveInOpen(&h, WAVE_MAPPER, &f, reinterpret_cast<DWORD_PTR>(ev), 0, CALLBACK_EVENT) == MMSYSERR_NOERROR) {
+		if (waveInOpen(&h, a_entrada, &f, reinterpret_cast<DWORD_PTR>(ev), 0, CALLBACK_EVENT | (a_entrada == WAVE_MAPPER ? 0 : WAVE_MAPPED)) == MMSYSERR_NOERROR) {
 			std::vector<std::int16_t> b[4];
 			WAVEHDR c[4]{};
 			for (int i = 0; i < 4; ++i) {

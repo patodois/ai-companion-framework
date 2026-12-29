@@ -24,6 +24,8 @@ Read this before changing anything. It is written so that you can start without 
 | `programa/contexto.h` | How much context a local model was loaded with |
 | `programa/lingua.h`, `palavras.h` | Which language the player wrote in |
 | `programa/ditado.h` | The microphone, when to stop, speech recognition |
+| `programa/janela_microfone.h` | The window that picks and tests the microphone |
+| `programa/conta.h` | The optional account service. Only in a build with `account` |
 | `programa/timbre.h` | Correcting the timbre of the voice |
 | `programa/visao.h` | The picture, into JPEG |
 | `programa/custo.h` | Tokens and prices |

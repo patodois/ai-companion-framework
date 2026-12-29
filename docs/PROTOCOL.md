@@ -19,6 +19,8 @@ The game starts the program and keeps it open while it runs:
 
 `AICompanionFramework.exe /key <address> <model> /data <folder>` opens the window where the player saves a key for that service. The key goes to the Windows Credential Manager. It never travels over this link, and the game never sees it.
 
+`AICompanionFramework.exe /microphone /data <folder> /settings "<setting=value, one per line>"` opens the window where the player picks the microphone and tests it: the volume as they speak, what was understood, and the sound played back. Send the `Microphone.*` settings and `Model.language`, so the test hears as the game does. The sound stays in memory.
+
 The program opens two pipes. The game connects to both, `in` first:
 
     \\.\pipe\AICompanionFramework-<pid>-in      game to framework
@@ -132,12 +134,14 @@ Send them right after the hello, and again when the player changes something. Wh
 | `Game.sight` | `1` | Whether the character may ask to look. |
 | `Game.mirror`, `Game.lookAround` | `1` | Looking at themselves; up, down and to the sides. |
 | `Body.look`, `Body.come` | `0` | Glances, and walking up to the player. |
+| `Body.speech` | `1` | `0` = an animal: short rules of its own, no voice, no subtitles, no summaries. It answers only with emotes, looks and orders. Leave `Game.actionList` to what such a body can do. |
 | `Body.emotes`, `Body.faces` | empty | The gestures and expressions this body has, separated by commas. |
 | `Voice.device` | `gpu` | `gpu` or `cpu`. |
 | `Voice.gpu` | `0` | Priority on the graphics card: `0` only when idle, `1` below the game, `2` the same as the game. |
 | `Voice.temperature`, `Voice.maxSeconds` | `1.8`, `60` | |
 | `Voice.body` | empty | A folder inside the character's voice folder, for a character whose voice changes. |
 | `Microphone.enabled` | `0` | Off means it is never opened. |
+| `Microphone.input` | empty | The input, by its Windows id. The microphone window writes it to the player's `settings.ini`; empty = the Windows default. |
 | `Microphone.engine`, `Microphone.device` | `best`, `cpu` | |
 | `Microphone.silence`, `Microphone.giveUp`, `Microphone.longest`, `Microphone.sensitivity` | `0`, `8`, `30`, `5` | Seconds of silence that end the recording (`0` = never), seconds before giving up when nobody speaks, the longest recording, and how loud speech must be. |
 
