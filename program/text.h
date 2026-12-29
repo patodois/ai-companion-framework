@@ -1,5 +1,5 @@
 #pragma once
-// JSON minimo, limpeza da resposta e corte em frases. Sem rede e sem janela: testado em testes.cpp.
+// Minimal JSON, cleaning of the answer and cutting into sentences. No network and no window: tested in tests.cpp.
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
@@ -12,7 +12,7 @@
 
 namespace json
 {
-	inline std::string Aspas(std::string_view a_t)
+	inline std::string Quotes(std::string_view a_t)
 	{
 		static constexpr char H[] = "0123456789abcdef";
 		std::string r = "\"";
@@ -53,38 +53,38 @@ namespace json
 		}
 	}
 
-	struct Valor
+	struct ValueOf
 	{
-		enum Tipo { kNada, kBool, kNumero, kTexto, kLista, kObjeto } tipo{ kNada };
-		double numero{ 0 };
-		std::string texto;
-		std::vector<Valor> lista;
-		std::map<std::string, Valor> objeto;
+		enum Kind { kNothing, kBool, kNumber, kText, kList, kObjectOf } kind{ kNothing };
+		double number{ 0 };
+		std::string text;
+		std::vector<ValueOf> list;
+		std::map<std::string, ValueOf> objectOf;
 
-		const Valor& operator[](const char* a_k) const
+		const ValueOf& operator[](const char* a_k) const
 		{
-			static const Valor nada;
-			const auto i = objeto.find(a_k);
-			return i == objeto.end() ? nada : i->second;
+			static const ValueOf nothing;
+			const auto i = objectOf.find(a_k);
+			return i == objectOf.end() ? nothing : i->second;
 		}
-		const Valor& operator[](int a_i) const
+		const ValueOf& operator[](int a_i) const
 		{
-			static const Valor nada;
-			return a_i >= 0 && static_cast<std::size_t>(a_i) < lista.size() ? lista[static_cast<std::size_t>(a_i)] : nada;
+			static const ValueOf nothing;
+			return a_i >= 0 && static_cast<std::size_t>(a_i) < list.size() ? list[static_cast<std::size_t>(a_i)] : nothing;
 		}
 	};
 
-	class Leitor
+	class Reader
 	{
 	public:
-		explicit Leitor(std::string_view a_t) : t(a_t) {}
-		bool Le(Valor& a_v) { return Um(a_v, 0) && (Espaco(), i == t.size()); }
+		explicit Reader(std::string_view a_t) : t(a_t) {}
+		bool Read(ValueOf& a_v) { return One(a_v, 0) && (SpaceOf(), i == t.size()); }
 
 	private:
 		std::string_view t;
 		std::size_t i{ 0 };
 
-		void Espaco()
+		void SpaceOf()
 		{
 			while (i < t.size() && (t[i] == ' ' || t[i] == '\n' || t[i] == '\r' || t[i] == '\t')) {
 				++i;
@@ -92,14 +92,14 @@ namespace json
 		}
 		bool Come(char a_c)
 		{
-			Espaco();
+			SpaceOf();
 			if (i < t.size() && t[i] == a_c) {
 				++i;
 				return true;
 			}
 			return false;
 		}
-		bool Hexa(std::uint32_t& a_v)
+		bool HexText(std::uint32_t& a_v)
 		{
 			if (i + 4 > t.size()) {
 				return false;
@@ -115,7 +115,7 @@ namespace json
 			}
 			return true;
 		}
-		bool Texto(std::string& a_s)
+		bool Text(std::string& a_s)
 		{
 			if (!Come('"')) {
 				return false;
@@ -135,12 +135,12 @@ namespace json
 				const char e = t[i++];
 				if (e == 'u') {
 					std::uint32_t a = 0, b = 0;
-					if (!Hexa(a)) {
+					if (!HexText(a)) {
 						return false;
 					}
 					if (a >= 0xD800 && a < 0xDC00 && t.substr(i, 2) == "\\u") {
 						i += 2;
-						if (!Hexa(b)) {
+						if (!HexText(b)) {
 							return false;
 						}
 						a = b >= 0xDC00 && b < 0xE000 ? 0x10000 + ((a - 0xD800) << 10) + (b - 0xDC00) : 0xFFFD;
@@ -154,26 +154,26 @@ namespace json
 			}
 			return false;
 		}
-		bool Um(Valor& a_v, int a_fundo)
+		bool One(ValueOf& a_v, int a_background)
 		{
-			Espaco();
-			if (i >= t.size() || a_fundo > 32) {
+			SpaceOf();
+			if (i >= t.size() || a_background > 32) {
 				return false;
 			}
 			const char c = t[i];
 			if (c == '"') {
-				a_v.tipo = Valor::kTexto;
-				return Texto(a_v.texto);
+				a_v.kind = ValueOf::kText;
+				return Text(a_v.text);
 			}
 			if (c == '{') {
 				++i;
-				a_v.tipo = Valor::kObjeto;
+				a_v.kind = ValueOf::kObjectOf;
 				if (Come('}')) {
 					return true;
 				}
 				do {
 					std::string k;
-					if (!Texto(k) || !Come(':') || !Um(a_v.objeto[k], a_fundo + 1)) {
+					if (!Text(k) || !Come(':') || !One(a_v.objectOf[k], a_background + 1)) {
 						return false;
 					}
 				} while (Come(','));
@@ -181,12 +181,12 @@ namespace json
 			}
 			if (c == '[') {
 				++i;
-				a_v.tipo = Valor::kLista;
+				a_v.kind = ValueOf::kList;
 				if (Come(']')) {
 					return true;
 				}
 				do {
-					if (!Um(a_v.lista.emplace_back(), a_fundo + 1)) {
+					if (!One(a_v.list.emplace_back(), a_background + 1)) {
 						return false;
 					}
 				} while (Come(','));
@@ -195,8 +195,8 @@ namespace json
 			for (const auto* p : { "true", "false", "null" }) {
 				if (t.substr(i, std::char_traits<char>::length(p)) == p) {
 					i += std::char_traits<char>::length(p);
-					a_v.tipo = *p == 'n' ? Valor::kNada : Valor::kBool;
-					a_v.numero = *p == 't';
+					a_v.kind = *p == 'n' ? ValueOf::kNothing : ValueOf::kBool;
+					a_v.number = *p == 't';
 					return true;
 				}
 			}
@@ -207,99 +207,99 @@ namespace json
 			if (i == a) {
 				return false;
 			}
-			a_v.tipo = Valor::kNumero;
-			a_v.numero = std::strtod(std::string(t.substr(a, i - a)).c_str(), nullptr);
+			a_v.kind = ValueOf::kNumber;
+			a_v.number = std::strtod(std::string(t.substr(a, i - a)).c_str(), nullptr);
 			return true;
 		}
 	};
 }
 
-// Recebe a resposta aos pedacos e devolve frases prontas para falar.
-// Separa as etiquetas <nome:valor> que o modelo poe na resposta do que e para ser dito.
-class Etiquetas
+// Receives the answer bit by bit and returns sentences ready to be spoken.
+// Separates the <name:value> tags the model puts in the answer from what is to be said.
+class Tags
 {
 public:
-	struct Parte
+	struct Part
 	{
-		bool etiqueta;
-		std::string texto;  // da etiqueta: "nome:valor", em minusculas
+		bool tag;
+		std::string text;  // of the tag: "name:value", in lowercase
 	};
-	std::vector<Parte> Mais(std::string_view a_t)
+	std::vector<Part> More(std::string_view a_t)
 	{
-		std::vector<Parte> r;
-		const auto diz = [&](char c) {
-			if (r.empty() || r.back().etiqueta) {
+		std::vector<Part> r;
+		const auto say = [&](char c) {
+			if (r.empty() || r.back().tag) {
 				r.push_back({ false, {} });
 			}
-			r.back().texto += c;
+			r.back().text += c;
 		};
 		for (const char c : a_t) {
 			if (c == '<') {
-				aberta = true;  // outra que ficou aberta e lixo: some
-				dentro.clear();
-			} else if (!aberta) {
-				diz(c);
+				isOpen = true;  // another left open is junk: gone
+				inside.clear();
+			} else if (!isOpen) {
+				say(c);
 			} else if (c == '>') {
-				aberta = false;
-				if (dentro.find(':') != std::string::npos) {
-					r.push_back({ true, dentro });
+				isOpen = false;
+				if (inside.find(':') != std::string::npos) {
+					r.push_back({ true, inside });
 				}
 			} else if (c == '{' || c == '}') {
-				// o modelo copiou as chaves das regras: vale o que esta dentro
-			} else if (dentro.size() < 60) {
-				dentro += static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c);
+				// the model copied the braces of the rules: what is inside counts
+			} else if (inside.size() < 60) {
+				inside += static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c);
 			} else {
-				aberta = false;  // comprida demais para etiqueta: nunca e lida em voz alta
+				isOpen = false;  // too long for a tag: never read aloud
 			}
 		}
 		return r;
 	}
 
 private:
-	bool aberta{ false };
-	std::string dentro;
+	bool isOpen{ false };
+	std::string inside;
 };
 
-class Frases
+class Sentences
 {
 public:
-	explicit Frases(std::size_t a_longa = 220) :
-		longa(a_longa) {}
-	// Um gesto no meio da fala vira uma letra invisivel no lugar exato: MARCA + numero dele. Ela anda junto com o texto ate a frase sair.
-	static constexpr char MARCA = 0x0E;
-	static constexpr int MARCAS = 0x20 - MARCA;
-	static bool EMarca(char c) { return c >= MARCA && c < 0x20; }
-	void Marca(int a_n) { cru += static_cast<char>(MARCA + a_n); }
-	// As que ficaram sem frase depois delas.
-	std::string Sobra() { return std::exchange(sobra, {}); }
+	explicit Sentences(std::size_t a_longOne = 220) :
+		longOne(a_longOne) {}
+	// A gesture in the middle of the speech becomes an invisible letter in the exact place: MARK + its number. It travels with the text until the sentence goes out.
+	static constexpr char MARK = 0x0E;
+	static constexpr int MARKS = 0x20 - MARK;
+	static bool IsMark(char c) { return c >= MARK && c < 0x20; }
+	void Mark(int a_n) { raw += static_cast<char>(MARK + a_n); }
+	// Those left without a sentence after them.
+	std::string LeftOver() { return std::exchange(leftOver, {}); }
 
-	std::vector<std::string> Mais(std::string_view a_t)
+	std::vector<std::string> More(std::string_view a_t)
 	{
-		std::copy_if(a_t.begin(), a_t.end(), std::back_inserter(cru), [](char c) { return !EMarca(c); });
-		Limpa(false);
-		return Corta(false);
+		std::copy_if(a_t.begin(), a_t.end(), std::back_inserter(raw), [](char c) { return !IsMark(c); });
+		Clean(false);
+		return Cut(false);
 	}
-	std::vector<std::string> Fim()
+	std::vector<std::string> FinishAt()
 	{
-		Limpa(true);
-		return Corta(true);
+		Clean(true);
+		return Cut(true);
 	}
 
 private:
-	std::string cru;    // ainda pode ter letra ou *gesto* pela metade
-	std::string limpo;  // pronto para cortar
-	std::string sobra;  // marcas a espera da proxima frase
-	bool primeira{ true };
-	std::size_t longa;  // o que a voz aguenta de uma vez
+	std::string raw;    // there may still be half a letter or half a *gesture*
+	std::string cleaned;  // ready to cut
+	std::string leftOver;  // marks waiting for the next sentence
+	bool firstOne{ true };
+	std::size_t longOne;  // what the voice can take at once
 
-	static void Letra(std::string& a_s, std::uint32_t a_c, std::string_view a_original)
+	static void Letter(std::string& a_s, std::uint32_t a_c, std::string_view a_original)
 	{
 		switch (a_c) {
 		case 0x2018: case 0x2019: case 0x02BC: a_s += '\''; return;
 		case 0x201C: case 0x201D: a_s += '"'; return;
 		case 0x2013: case 0x2014: a_s += ", "; return;
 		case 0x2026: a_s += "..."; return;
-		// A pontuacao larga do chines e do japones: sem isto a frase nunca termina e a voz nao le.
+		// The wide punctuation of Chinese and Japanese: without this the sentence never ends and the voice does not read it.
 		case 0x3002: a_s += ". "; return;
 		case 0xFF01: a_s += "! "; return;
 		case 0xFF1F: a_s += "? "; return;
@@ -311,77 +311,77 @@ private:
 		case '#': case '`': case '_': case '~': return;
 		default: break;
 		}
-		if (a_c < 0x20 && EMarca(static_cast<char>(a_c))) {
+		if (a_c < 0x20 && IsMark(static_cast<char>(a_c))) {
 			a_s += static_cast<char>(a_c);
 			return;
 		}
 		if (a_c < 0x20 || (a_c >= 0x2190 && a_c < 0x2C00) || a_c >= 0xE000) {
-			return;  // desenhos e emojis: a voz nao le e a legenda nao mostra
+			return;  // drawings and emojis: the voice does not read them and the subtitle does not show them
 		}
 		a_s += a_original;
 	}
 
-	void Limpa(bool a_fim)
+	void Clean(bool a_finishAt)
 	{
 		std::size_t i = 0;
-		while (i < cru.size()) {
-			const auto c = static_cast<unsigned char>(cru[i]);
+		while (i < raw.size()) {
+			const auto c = static_cast<unsigned char>(raw[i]);
 			if (c == '*') {
-				// *gesto* sai inteiro; *enfase* de uma ou duas palavras fica sem os asteriscos.
+				// *gesture* goes out whole; *emphasis* of one or two words stays without the asterisks.
 				std::size_t a = i;
-				while (a < cru.size() && cru[a] == '*') {
+				while (a < raw.size() && raw[a] == '*') {
 					++a;
 				}
-				if (a == cru.size() && !a_fim) {
+				if (a == raw.size() && !a_finishAt) {
 					break;
 				}
-				const auto f = cru.find('*', a);
+				const auto f = raw.find('*', a);
 				if (f == std::string::npos) {
-					if (!a_fim && cru.size() - a < 200) {
+					if (!a_finishAt && raw.size() - a < 200) {
 						break;
 					}
 					i = a;
 					continue;
 				}
-				const auto dentro = cru.substr(a, f - a);
-				std::size_t espacos = 0;
-				for (const char d : dentro) {
-					espacos += d == ' ';
+				const auto inside = raw.substr(a, f - a);
+				std::size_t spaces = 0;
+				for (const char d : inside) {
+					spaces += d == ' ';
 				}
-				std::size_t depois = f;
-				while (depois < cru.size() && cru[depois] == '*') {
-					++depois;
+				std::size_t after = f;
+				while (after < raw.size() && raw[after] == '*') {
+					++after;
 				}
-				if (espacos < 2) {
-					cru.replace(i, depois - i, dentro);
+				if (spaces < 2) {
+					raw.replace(i, after - i, inside);
 				} else {
-					cru.erase(i, depois - i);
+					raw.erase(i, after - i);
 				}
 				continue;
 			}
 			const std::size_t n = c < 0x80 ? 1 : c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
-			if (i + n > cru.size()) {
-				if (!a_fim) {
+			if (i + n > raw.size()) {
+				if (!a_finishAt) {
 					break;
 				}
-				i = cru.size();
+				i = raw.size();
 				break;
 			}
 			std::uint32_t v = n == 1 ? c : c & (0xFF >> (n + 1));
 			for (std::size_t k = 1; k < n; ++k) {
-				v = (v << 6) | (static_cast<unsigned char>(cru[i + k]) & 63);
+				v = (v << 6) | (static_cast<unsigned char>(raw[i + k]) & 63);
 			}
 			if (!(n == 1 && c >= 0x80)) {
-				Letra(limpo, v, std::string_view(cru).substr(i, n));
+				Letter(cleaned, v, std::string_view(raw).substr(i, n));
 			}
 			i += n;
 		}
-		cru.erase(0, i);
+		raw.erase(0, i);
 		std::string s;
-		for (const char ch : limpo) {
-			// As marcas ficam sempre depois do espaco, coladas na palavra seguinte: nao atrapalham o corte nem dobram espacos.
+		for (const char ch : cleaned) {
+			// The marks always stay after the space, attached to the next word: they do not disturb the cut or double spaces.
 			auto m = s.size();
-			while (m > 0 && EMarca(s[m - 1])) {
+			while (m > 0 && IsMark(s[m - 1])) {
 				--m;
 			}
 			if (ch == ' ') {
@@ -395,10 +395,10 @@ private:
 			}
 			s += ch;
 		}
-		limpo = std::move(s);
+		cleaned = std::move(s);
 	}
 
-	static bool Abreviado(std::string_view a_t)
+	static bool Shortened(std::string_view a_t)
 	{
 		for (const auto* p : { "Mr.", "Mrs.", "Ms.", "Dr.", "Dra.", "Sr.", "Sra.", "Srta.", "St.", "vs.", "No.", "Sgt.", "Gen.", "Col.", "Capt.", "Lt." }) {
 			const std::string_view v(p);
@@ -409,46 +409,46 @@ private:
 		return false;
 	}
 
-	std::vector<std::string> Corta(bool a_fim)
+	std::vector<std::string> Cut(bool a_finishAt)
 	{
 		std::vector<std::string> r;
-		std::size_t a = 0, virgula = 0;
-		for (std::size_t i = 0; i < limpo.size(); ++i) {
-			const char c = limpo[i];
-			if ((c == ',' || c == ';' || c == ':') && i + 1 < limpo.size() && limpo[i + 1] == ' ') {
-				virgula = i + 1;
+		std::size_t a = 0, comma = 0;
+		for (std::size_t i = 0; i < cleaned.size(); ++i) {
+			const char c = cleaned[i];
+			if ((c == ',' || c == ';' || c == ':') && i + 1 < cleaned.size() && cleaned[i + 1] == ' ') {
+				comma = i + 1;
 			}
-			std::size_t corte = 0;
+			std::size_t cutAt = 0;
 			if (c == '.' || c == '!' || c == '?') {
 				std::size_t f = i + 1;
-				while (f < limpo.size() && (limpo[f] == '"' || limpo[f] == '\'' || limpo[f] == ')')) {
+				while (f < cleaned.size() && (cleaned[f] == '"' || cleaned[f] == '\'' || cleaned[f] == ')')) {
 					++f;
 				}
-				if (f < limpo.size() && limpo[f] == ' ' && f - a >= (primeira ? 12U : 24U) && !Abreviado(std::string_view(limpo).substr(a, i + 1 - a))) {
-					corte = f;
+				if (f < cleaned.size() && cleaned[f] == ' ' && f - a >= (firstOne ? 12U : 24U) && !Shortened(std::string_view(cleaned).substr(a, i + 1 - a))) {
+					cutAt = f;
 				}
 			}
-			if (!corte && i - a >= longa && c == ' ') {
-				corte = virgula > a + 24 ? virgula : i;
+			if (!cutAt && i - a >= longOne && c == ' ') {
+				cutAt = comma > a + 24 ? comma : i;
 			}
-			if (corte) {
-				Guarda(r, limpo.substr(a, corte - a));
-				primeira = false;  // a primeira pode ser curta: e ela que faz esperar
-				a = corte;
-				i = corte;
+			if (cutAt) {
+				Store(r, cleaned.substr(a, cutAt - a));
+				firstOne = false;  // the first may be short: it is the one that makes people wait
+				a = cutAt;
+				i = cutAt;
 			}
 		}
-		limpo.erase(0, a);
-		if (a_fim) {
-			Guarda(r, limpo);
-			limpo.clear();
+		cleaned.erase(0, a);
+		if (a_finishAt) {
+			Store(r, cleaned);
+			cleaned.clear();
 		}
 		return r;
 	}
 
-	void Guarda(std::vector<std::string>& a_r, std::string a_s)
+	void Store(std::vector<std::string>& a_r, std::string a_s)
 	{
-		a_s.insert(0, std::exchange(sobra, {}));
+		a_s.insert(0, std::exchange(leftOver, {}));
 		while (!a_s.empty() && a_s.front() == ' ') {
 			a_s.erase(0, 1);
 		}
@@ -461,16 +461,16 @@ private:
 				return;
 			}
 		}
-		std::copy_if(a_s.begin(), a_s.end(), std::back_inserter(sobra), EMarca);
+		std::copy_if(a_s.begin(), a_s.end(), std::back_inserter(leftOver), IsMark);
 	}
 };
 
-// Linhas "data: {...}" que chegam cortadas em qualquer ponto.
-class Eventos
+// "data: {...}" lines that arrive cut at any point.
+class Events
 {
 public:
 	template <class F>
-	void Mais(std::string_view a_t, F&& a_f)
+	void More(std::string_view a_t, F&& a_f)
 	{
 		b.append(a_t);
 		std::size_t i = 0, f = 0;

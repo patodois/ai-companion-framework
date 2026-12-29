@@ -1,5 +1,5 @@
 #pragma once
-// O que o companion viu, em JPG pequeno. A imagem vem do jogo e vive so na memoria ate o pedido sair: nada vai para o disco.
+// What the companion saw, as a small JPG. The image comes from the game and lives only in memory until the request goes out: nothing goes to the disk.
 #include <Windows.h>
 #include <wincodec.h>
 #include <wrl/client.h>
@@ -13,17 +13,17 @@
 #pragma comment(lib, "windowscodecs")
 #pragma comment(lib, "ole32")
 
-namespace visao
+namespace vision
 {
 	using Microsoft::WRL::ComPtr;
 
-	struct Quadro
+	struct Packet
 	{
 		int l{ 0 }, a{ 0 };
-		std::string bgr;  // tres bytes por ponto, sem sobra no fim da linha
+		std::string bgr;  // three bytes per pixel, with no padding at the end of the line
 	};
 
-	inline std::string Jpg(Quadro& a_q, float a_qualidade)
+	inline std::string Jpg(Packet& a_q, float a_quality)
 	{
 		struct Com
 		{
@@ -34,7 +34,7 @@ namespace visao
 					CoUninitialize();
 				}
 			}
-		} com;  // antes das pecas: sai depois delas
+		} com;  // before the pieces: released after them
 		if (a_q.l <= 0 || a_q.a <= 0 || a_q.bgr.size() != static_cast<std::size_t>(a_q.l) * a_q.a * 3) {
 			return {};
 		}
@@ -43,19 +43,19 @@ namespace visao
 		ComPtr<IWICBitmapEncoder> e;
 		ComPtr<IWICBitmapFrameEncode> q;
 		ComPtr<IPropertyBag2> o;
-		auto formato = GUID_WICPixelFormat24bppBGR;
+		auto formatOf = GUID_WICPixelFormat24bppBGR;
 		if (a_q.bgr.empty() || FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f))) || FAILED(CreateStreamOnHGlobal(nullptr, TRUE, &s)) ||
 			FAILED(f->CreateEncoder(GUID_ContainerFormatJpeg, nullptr, &e)) || FAILED(e->Initialize(s.Get(), WICBitmapEncoderNoCache)) || FAILED(e->CreateNewFrame(&q, &o))) {
 			return {};
 		}
-		wchar_t nome[]{ L"ImageQuality" };
+		wchar_t name[]{ L"ImageQuality" };
 		PROPBAG2 op{};
-		op.pstrName = nome;
+		op.pstrName = name;
 		VARIANT v{};
 		v.vt = VT_R4;
-		v.fltVal = a_qualidade;
+		v.fltVal = a_quality;
 		o->Write(1, &op, &v);
-		if (FAILED(q->Initialize(o.Get())) || FAILED(q->SetSize(a_q.l, a_q.a)) || FAILED(q->SetPixelFormat(&formato)) || formato != GUID_WICPixelFormat24bppBGR ||
+		if (FAILED(q->Initialize(o.Get())) || FAILED(q->SetSize(a_q.l, a_q.a)) || FAILED(q->SetPixelFormat(&formatOf)) || formatOf != GUID_WICPixelFormat24bppBGR ||
 			FAILED(q->WritePixels(a_q.a, a_q.l * 3, static_cast<UINT>(a_q.bgr.size()), reinterpret_cast<BYTE*>(a_q.bgr.data()))) || FAILED(q->Commit()) || FAILED(e->Commit())) {
 			return {};
 		}

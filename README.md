@@ -58,6 +58,6 @@ You will be talking in text to Ana, who keeps a lighthouse. That example is a wh
 
 Copyright (C) 2026 patodois. Free software under the [GNU General Public License, version 3](LICENSE), with an [additional permission](EXCEPTIONS.md) to be combined with a game and its mods. It comes with no warranty.
 
-Two files are different: [`comum/protocolo.h`](comum/protocolo.h), the link itself, and [`examples/talk.py`](examples/talk.py), the small example, are under the [MIT license](EXCEPTIONS.md#two-files-under-the-mit-license), so you can copy them into your own game or mod without the GPL reaching your code.
+Two files are different: [`common/protocol.h`](common/protocol.h), the link itself, and [`examples/talk.py`](examples/talk.py), the small example, are under the [MIT license](EXCEPTIONS.md#two-files-under-the-mit-license), so you can copy them into your own game or mod without the GPL reaching your code.
 
 A program that only starts this one and talks to it over the link is a separate program, and in general keeps its own license. A program that compiles any other code from this repository into itself is a combined work and has to follow the GPL.

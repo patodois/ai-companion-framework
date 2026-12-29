@@ -12,7 +12,7 @@ It gives no rights over any game, or over its characters, voices or files, which
 
 # Two files under the MIT license
 
-`comum/protocolo.h`, the link between a game and this Program, and `examples/talk.py`, a small program that uses the link, are under the MIT license below. You may copy them into your own game or mod, under any license, as long as you keep their notice. Everything else in this repository is under the GPLv3.
+`common/protocol.h`, the link between a game and this Program, and `examples/talk.py`, a small program that uses the link, are under the MIT license below. You may copy them into your own game or mod, under any license, as long as you keep their notice. Everything else in this repository is under the GPLv3.
 
     MIT License
 

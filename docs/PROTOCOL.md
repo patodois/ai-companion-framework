@@ -2,7 +2,7 @@
 
 Everything the framework knows about a game arrives through this link. Any program that can open a named pipe can use it, in any language. This page is version **1**.
 
-You do not have to use code from this repository to speak it. `comum/protocolo.h` is the same thing in C++, and `examples/talk.py` in Python.
+You do not have to use code from this repository to speak it. `common/protocol.h` is the same thing in C++, and `examples/talk.py` in Python.
 
 ## Starting
 

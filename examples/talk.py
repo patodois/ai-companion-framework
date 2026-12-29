@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 #
-# This file is under the MIT license, like comum/protocolo.h. The rest of the repository is under the GPL-3.0.
+# This file is under the MIT license, like common/protocol.h. The rest of the repository is under the GPL-3.0.
 #
 # MIT License
 #
