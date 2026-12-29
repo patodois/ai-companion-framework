@@ -1658,6 +1658,10 @@ namespace
 		p.world = { FromGame(L"name"), FromGame(L"feelings"), FromGame(L"languageNote"), FromGame(L"pictureNote"), FromGame(L"memoryExample") };
 		p.profile = LoadFile(g_whoTheyAre / a_whom / "profile.txt");
 		p.speech = Speech();
+		// A server that does not know this field refuses the whole request, so it stays off until the server takes it.
+		if (p.speech && yes(L"Account", L"nobodyKnows", L"0") && yes(L"Game", L"nobodyKnows", L"1")) {
+			p.world.nobodyKnows = FromGame(L"nobodyKnows");
+		}
 		if (p.speech && HasVoice(a_whom)) {
 			for (const auto& u : VoicesOf(a_whom).list) {
 				p.occasions.push_back(u.occasion);

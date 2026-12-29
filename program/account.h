@@ -71,7 +71,7 @@ namespace account
 
 	struct World
 	{
-		std::string name, feelings, languageNote, imageNote, example;
+		std::string name, feelings, languageNote, imageNote, example, nobodyKnows;
 	};
 	struct Character
 	{
@@ -113,6 +113,7 @@ namespace account
 		put("languageNote", WithoutBrackets(a_p.world.languageNote, 300));
 		put("pictureNote", Until(a_p.world.imageNote, 500));
 		put("memoryExample", Until(a_p.world.example, 300));
+		put("nobodyKnows", WithoutBrackets(a_p.world.nobodyKnows, 600));
 		char n[64]{};
 		std::snprintf(n, sizeof(n), "\"temperature\":%.1f,\"maxSeconds\":%d", std::clamp(a_p.temperature, 0.0, 1.5), std::clamp(a_p.secondsOf, 10, SECONDS_OF));
 		std::string b = "{" + field("kind", a_kind) + ",\"world\":{" + world + "}," + field("profile", Until(a_p.profile, MAX_PROFILE)) + (a_p.speech ? "" : ",\"speech\":false") + ",\"occasions\":" + Texts(a_p.occasions, 30, MAX_OCCASIONS) +
