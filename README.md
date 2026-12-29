@@ -10,30 +10,36 @@ It belongs to no game in particular. Any game or mod can use it.
 
 ## What it gives a character
 
-- **Conversation.** The player says anything, in any language, and the character answers in their own way, sentence by sentence, without a long wait.
-- **Memory.** Each playthrough has its own. Older talks become short notes, and going back to an older save takes the character back to what they knew then.
-- **A voice.** Optional, and made on the player's PC from recordings that are already there. None are included.
-- **Ears.** Optional. The player can speak instead of typing. The sound stays on the PC and is never saved.
-- **Eyes.** When a question needs it, the character asks the game for one small picture and answers from what it shows.
-- **Hands.** The character can choose from the actions, feelings and gestures the game offers. The game always has the last word.
+| | |
+|---|---|
+| **Conversation** | The player says anything, in any language, and the character answers in their own way, without a long wait |
+| **Memory** | One for each playthrough. Going back to an older save takes the character back to what they knew then |
+| **A voice** | Optional. Made on the player's PC from recordings that are already there. None are included |
+| **Ears** | Optional. The player can speak instead of typing. The sound stays on the PC and is never saved |
+| **Eyes** | When a question needs it, the character asks the game for one small picture and answers from what it shows |
+| **Hands** | The character chooses from the actions, feelings and gestures the game offers. The game has the last word |
 
 ## Which AI it uses
 
 The player chooses:
 
-- **Online, with a key:** DeepSeek, OpenRouter, OpenAI or Claude, paid from the player's own account there.
-- **Online, with a plan:** the ChatGPT plan the player already has or a Fiandra account.
-- **On the PC:** Ollama or LM Studio, with no key.
-- **Any other** service that speaks the OpenAI chat, OpenAI Responses or Anthropic Messages format.
+| | |
+|---|---|
+| **Online, with a key** | DeepSeek, OpenRouter, OpenAI or Claude, paid from the player's own account there |
+| **Online, with a plan** | The ChatGPT plan the player already has or a Fiandra account |
+| **On the PC** | Ollama or LM Studio, with no key |
+| **Any other** | A service that speaks the OpenAI chat, OpenAI Responses or Anthropic Messages format |
 
 ## What happens to the player's data
 
-- An online model receives the player's words, the scene as the game described it, and the character's notes. With a model on the PC, nothing leaves it.
-- A picture is sent only when the character looks, and the game can turn that off.
-- The key stays in the Windows Credential Manager. The ChatGPT connection stays in one file, encrypted for the player's Windows user. Neither ever goes into a log.
-- There is one window for the key, the plan and the microphone. The game opens it at the right section, and can give it its own colours.
-- Memories, voices and recordings stay on the PC, in files the player can open and delete.
-- There are limits per minute and per session, and a record of what each request used, without a word of the talks.
+| | |
+|---|---|
+| **An online model receives** | The player's words, the scene as the game described it, and the character's notes |
+| **With a model on the PC** | Nothing leaves it |
+| **Pictures** | Sent only when the character looks, and the game can turn that off |
+| **The key and the sign-ins** | Protected by Windows, for that player only. Never in a log |
+| **Memories and voices** | On the PC, in files the player can open and delete |
+| **Spending** | Limits per minute and per session, and a record of what each request used, without a word of the talks |
 
 ## See it work
 
@@ -48,11 +54,14 @@ You will be talking in text to Ana, who keeps a lighthouse. That example is a wh
 
 ## For developers
 
-- **Using it in your game or mod:** the game starts the program and talks to it over two Windows pipes. [docs/PROTOCOL.md](docs/PROTOCOL.md) has every message and setting, and [`examples/talk.py`](examples/talk.py) is the smallest working use. A game sends a hello with its own name, actions and feelings, then one message per line the player says.
-- **Building:** [docs/BUILDING.md](docs/BUILDING.md). No library has to be downloaded.
-- **Coding agents:** start with [AGENTS.md](AGENTS.md).
-- **Voice and speech recognition:** the player downloads [audio.cpp](https://github.com/0xShug0/audio.cpp) and its models, each under its own license. [docs/MODELS.md](docs/MODELS.md) says which files, where they go, and how to use a different voice or speech model.
-- **Cost record:** `AICompanionFramework-calls.csv` gets one line per request: when, what kind, tokens and price.
+| | |
+|---|---|
+| **Using it in your game or mod** | The game starts the program and talks to it over two Windows pipes: [docs/PROTOCOL.md](docs/PROTOCOL.md) has every message and setting |
+| **The smallest example** | [`examples/talk.py`](examples/talk.py) |
+| **Building** | [docs/BUILDING.md](docs/BUILDING.md). No library has to be downloaded |
+| **Coding agents** | [AGENTS.md](AGENTS.md) |
+| **Voice and speech recognition** | [docs/MODELS.md](docs/MODELS.md): which files, where they go, and how to change the models |
+| **Cost record** | `AICompanionFramework-calls.csv`, one line per request: when, what kind, tokens and price |
 
 ## License
 

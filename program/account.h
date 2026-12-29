@@ -1,7 +1,7 @@
 #pragma once
 // The service with an account: instead of a key, the player connects this PC to their account, and instead of a finished text the program sends only the
 // fields of the character. The rules, the model and the size of the context belong to the server. Here the texts are only built and read; the network is
-// in main.cpp. Off by default: it only exists when the program is compiled with AICF_ACCOUNT (docs/BUILDING.md).
+// in main.cpp. The address of the service is Account.url, in the defaults that ship with the program; empty = no account section.
 #include <algorithm>
 #include <cstdio>
 #include <string>
@@ -14,11 +14,6 @@
 
 namespace account
 {
-#ifdef AICF_ACCOUNT
-	constexpr bool POWERED_ON = true;
-#else
-	constexpr bool POWERED_ON = false;
-#endif
 	constexpr int CONTEXT_TOKENS = 8000;  // fixed on the server
 	constexpr int SECONDS_OF = 60;    // the longest answer it accepts
 

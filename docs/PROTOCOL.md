@@ -24,8 +24,9 @@ The game starts the program and keeps it open while it runs:
 |---|---|
 | `key` | First on the page of the AI services. Saving and testing the key of the service in `Model.url`. It goes to the Windows Credential Manager. It never travels over this link, and the game never sees it. |
 | `plan` | On the same page, below the key. Signing in with a ChatGPT plan, seeing its usage, signing out. |
+| `account` | On the same page, below the plan. Signing in with an account by confirming a code on the page of the service, seeing how many replies are left, disconnecting. Only when `Account.url` is not empty. |
 | `microphone` | Picking the microphone and testing it: the volume as they speak, what was understood, and the sound played back. The sound stays in memory. |
-| `service` | The page of the AI services, at the one that the settings need: `plan` when `Model.kind` is `chatgpt`, else `key`. |
+| `service` | The page of the AI services, at the one that the settings need: `plan` when `Model.kind` is `chatgpt`, `account` when it is `account`, else `key`. |
 
 Send the `Model.*` and `Microphone.*` settings, so the window talks about the same service and hears as the game does. These change how it looks:
 
@@ -138,8 +139,10 @@ Send them right after the hello, and again when the player changes something. Wh
 
 | Key | Default | What it does |
 |---|---|---|
-| `Model.kind` | `chat` | `chat` = a service with a key, or a model on the PC. `chatgpt` = the player's ChatGPT plan. |
-| `Model.url`, `Model.model` | DeepSeek | The end of the address says the format: `/responses` is OpenAI Responses, `/messages` is Anthropic Messages, anything else is OpenAI chat. With `chatgpt`, leave the address out; the model `auto` picks a fast one the plan offers. |
+| `Model.kind` | `chat` | `chat` = a service with a key, or a model on the PC. `chatgpt` = the player's ChatGPT plan. `account` = the player's account, at `Account.url`. |
+| `Model.url`, `Model.model` | DeepSeek | The end of the address says the format: `/responses` is OpenAI Responses, `/messages` is Anthropic Messages, anything else is OpenAI chat. With `account`, leave both out: the service chooses the model and the size of the context. With `chatgpt`, leave the address out; the model `auto` picks a fast one the plan offers. |
+| `Account.url`, `Account.name`, `Account.about` | in `AICompanionFramework.ini` | The service with an account, and what the window says about it. |
+| `Account.device` | `AI Companion Framework` | The name of this connection, which the player sees in the page of their account. Use the name of your mod. |
 | `Model.language` | empty | The language the character speaks. Empty = the one the player writes in. |
 | `Model.temperature` | `1.0` | Only for the OpenAI chat format. The others do not take it. |
 | `Model.context` | `8000` | The most tokens one request may use. With a local model, the framework asks Ollama, LM Studio or llama.cpp how much the model was loaded with, never sends more than that, and tells the player once when it is less than this. |

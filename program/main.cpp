@@ -308,7 +308,7 @@ namespace
 		m.account = a_account;
 		m.plan = a_plan;
 		m.url = a_url;
-		m.right = Open(m.url, m.where) && (m.where.https || m.where.Local()) && (!m.account || account::POWERED_ON);  // a key never leaves without encryption
+		m.right = Open(m.url, m.where) && (m.where.https || m.where.Local());  // a key never leaves without encryption
 		m.right = m.right && (!m.plan || m.where.Local() || m.url == chatgpt::API);  // the ChatGPT sign-in only goes to OpenAI
 		m.formatOf = m.plan ? formatOf::kAnswers : m.account ? formatOf::kShared : formatOf::From(m.where.pathTo);
 		m.name = m.account ? "account" : a_called;
@@ -316,8 +316,9 @@ namespace
 	}
 	Model ReadModel()
 	{
-		const bool plan = UsesPlan();
-		return BuildModel(UsesAccount(), plan, IniValue(L"Model", L"url", plan ? chatgpt::API : L"https://api.deepseek.com/chat/completions"), U8(IniValue(L"Model", L"model", plan ? L"auto" : L"deepseek-flash")));
+		const bool plan = UsesPlan(), withAccount = UsesAccount();
+		const auto fallback = withAccount ? IniValue(L"Account", L"url", L"") : plan ? chatgpt::API : L"https://api.deepseek.com/chat/completions";
+		return BuildModel(withAccount, plan, IniValue(L"Model", L"url", fallback.c_str()), U8(IniValue(L"Model", L"model", plan ? L"auto" : L"deepseek-flash")));
 	}
 
 	void NoteRequest(const Requested& a_p, const char* a_kind, const Model& a_m, int a_turn, const char* a_finishAt, int a_code, const cost::Usage& a_u)

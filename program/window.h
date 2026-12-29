@@ -130,7 +130,7 @@
 	bool UsesKey() { return !Chosen(L"account") && !Chosen(L"chatgpt"); }
 	Model OfPlan() { return Chosen(L"chatgpt") ? ReadModel() : BuildModel(false, true, chatgpt::API, "auto"); }
 	Model OfAccount() { return BuildModel(true, false, IniValue(L"Account", L"url", L""), ""); }
-	bool HasSection(SectionOf a_s) { return a_s != kAccount || (account::POWERED_ON && !IniValue(L"Account", L"url", L"").empty()); }
+	bool HasSection(SectionOf a_s) { return a_s != kAccount || !IniValue(L"Account", L"url", L"").empty(); }
 
 	void WriteDown(HWND a_h, const std::wstring& a_t)
 	{
