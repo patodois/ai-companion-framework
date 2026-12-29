@@ -32,7 +32,6 @@ Send the `Model.*` and `Microphone.*` settings, so the window talks about the sa
 | Key | Default | What it does |
 |---|---|---|
 | `Window.title` | `AI Companion Framework` | The name of your mod. |
-| `Window.look` | empty | `terminal` = one colour on black, like an old screen, with the sections on top. |
 | `Window.color` | teal | Red, green and blue, as in `18,255,21`. |
 
 The program opens two pipes. The game connects to both, `in` first:

@@ -15,9 +15,9 @@
 	constexpr int ONE = 1, TWO = 2, THREE = 3, UNDERSTOOD = 4, FIELD = 10, MENU = 900;
 	constexpr UINT WM_TESTED = WM_APP + 1, WM_NEWS = WM_APP + 2, WM_MIC_LEVEL = WM_APP + 3, WM_HEARD = WM_APP + 4;
 	constexpr ULONG_PTR REQUEST = 0x43414946;
-	COLORREF BACKGROUND = RGB(30, 32, 36), SIDE = RGB(22, 24, 27), BOX = RGB(44, 47, 53), EDGE = RGB(74, 79, 88), TEXTS = RGB(236, 238, 240), WEAK = RGB(172, 178, 186), ACCENT = RGB(92, 184, 176), IN_TONE = RGB(12, 30, 29), DIM = RGB(118, 124, 133);
-	COLORREF READING = TEXTS, READING_WEAK = WEAK;  // what is read as a sentence; on the terminal it is white, and only titles and controls take the color of the game
-	bool g_terminal = false;  // Window.look: a terminal screen, in a single color, with the sections on top
+	// What is read is white. The color of the game (Window.color) only shows where you are and what to press.
+	constexpr COLORREF TEXTS = RGB(245, 248, 245), WEAK = RGB(214, 221, 214), DIM = RGB(128, 141, 130);
+	COLORREF BACKGROUND, BOX, EDGE, CHOSEN, IN_TONE, ACCENT = RGB(92, 184, 176);
 
 	struct Part
 	{
@@ -29,62 +29,24 @@
 	SectionOf g_sectionOf = kKey;
 	std::vector<int> g_between;  // where a line separates two services
 	bool g_opened[kSections]{};  // already asked how the connection is
-	HFONT g_font, g_strong;
-	HBRUSH g_background, g_brushSide, g_box;
+	HFONT g_font, g_bold, g_name, g_strong;
+	HBRUSH g_background, g_box;
 	int g_dpi = 96;
 	int P(int a_v) { return MulDiv(a_v, g_dpi, 96); }
 
-	// The game chooses the look: Window.look=terminal and Window.color=r,g,b. The other colors come from that one.
+	// The game may choose the color: Window.color=r,g,b. The dark ones take a little of it.
 	void Dress()
 	{
-		g_terminal = IniValue(L"Window", L"look", L"") == L"terminal";
 		int r = 0, g = 0, b = 0;
-		const bool has = swscanf_s(IniValue(L"Window", L"color", L"").c_str(), L"%d,%d,%d", &r, &g, &b) == 3;
-		r = std::clamp(has ? r : g_terminal ? 210 : GetRValue(ACCENT), 0, 255);
-		g = std::clamp(has ? g : g_terminal ? 220 : GetGValue(ACCENT), 0, 255);
-		b = std::clamp(has ? b : g_terminal ? 210 : GetBValue(ACCENT), 0, 255);
-		ACCENT = RGB(r, g, b);
-		if (g_terminal) {
-			const auto part = [&](int a_p) { return RGB(r * a_p / 100, g * a_p / 100, b * a_p / 100); };
-			BACKGROUND = part(1);
-			SIDE = part(10);
-			BOX = part(7);
-			EDGE = part(45);
-			TEXTS = part(92);
-			WEAK = part(74);
-			DIM = part(40);
-			READING = RGB(240, 244, 240);
-			READING_WEAK = RGB(200, 206, 200);
-			IN_TONE = part(4);
+		if (swscanf_s(IniValue(L"Window", L"color", L"").c_str(), L"%d,%d,%d", &r, &g, &b) == 3) {
+			ACCENT = RGB(std::clamp(r, 0, 255), std::clamp(g, 0, 255), std::clamp(b, 0, 255));
 		}
-	}
-	// The background: plain, or with the lines of an old screen.
-	HBRUSH Background()
-	{
-		if (!g_terminal) {
-			return CreateSolidBrush(BACKGROUND);
-		}
-		const int step = P(3);
-		std::vector<std::uint32_t> p(static_cast<std::size_t>(8 * step));
-		const auto colorOf = [](COLORREF a_c, int a_more) { return (static_cast<std::uint32_t>(GetRValue(a_c) * a_more / 10) << 16) | (static_cast<std::uint32_t>(GetGValue(a_c) * a_more / 10) << 8) | static_cast<std::uint32_t>(GetBValue(a_c) * a_more / 10); };
-		for (std::size_t i = 0; i < p.size(); ++i) {
-			p[i] = i < 8 ? colorOf(SIDE, 4) : colorOf(BACKGROUND, 10);
-		}
-		BITMAPINFO bi{};
-		bi.bmiHeader = { sizeof(BITMAPINFOHEADER), 8, -step, 1, 32, BI_RGB, 0, 0, 0, 0, 0 };
-		const auto screen = GetDC(nullptr);
-		const auto m = CreateCompatibleBitmap(screen, 8, step);
-		SetDIBits(screen, m, 0, static_cast<UINT>(step), p.data(), &bi, DIB_RGB_COLORS);
-		ReleaseDC(nullptr, screen);
-		const auto h = CreatePatternBrush(m);
-		DeleteObject(m);
-		return h;
-	}
-	void Fit(HDC a_dc, HWND a_child)  // the lines of a text continue those of the window
-	{
-		POINT p{};
-		MapWindowPoints(a_child, GetParent(a_child), &p, 1);
-		SetBrushOrgEx(a_dc, -p.x, -p.y, nullptr);
+		const auto tone = [](int a_base, int a_p) { return RGB(a_base + GetRValue(ACCENT) * a_p / 100, a_base + GetGValue(ACCENT) * a_p / 100, a_base + GetBValue(ACCENT) * a_p / 100); };
+		BACKGROUND = tone(14, 2);
+		BOX = tone(25, 4);
+		EDGE = tone(52, 9);
+		CHOSEN = tone(0, 34);
+		IN_TONE = tone(0, 5);
 	}
 	void Frame(HDC a_dc, const RECT& a_r, COLORREF a_colorOf, int a_thick = 1)
 	{
@@ -107,7 +69,7 @@
 			q.left += P(2);
 			const auto before = SelectObject(dc, g_font);
 			SetBkMode(dc, TRANSPARENT);
-			SetTextColor(dc, READING_WEAK);
+			SetTextColor(dc, RGB(168, 178, 170));
 			DrawTextW(dc, g_hint, -1, &q, DT_SINGLELINE | DT_NOPREFIX);
 			SelectObject(dc, before);
 			ReleaseDC(a_w, dc);
@@ -130,11 +92,13 @@
 		GetClientRect(a_w, &r);
 		FillRect(dc, &r, g_box);
 		const bool focus = GetFocus() == a_w;
-		Frame(dc, r, focus ? TEXTS : EDGE, focus ? P(2) : 1);
+		if (focus) {
+			Frame(dc, r, ACCENT);
+		}
 		wchar_t t[200]{};
 		GetWindowTextW(a_w, t, 200);
 		SetBkMode(dc, TRANSPARENT);
-		SetTextColor(dc, READING);
+		SetTextColor(dc, IsWindowEnabled(a_w) ? TEXTS : DIM);
 		const auto before = SelectObject(dc, g_font);
 		RECT l{ r.left + P(10), r.top, r.right - P(32), r.bottom };
 		DrawTextW(dc, t, -1, &l, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
@@ -540,9 +504,6 @@
 		}
 		std::wstring name = a_s == kAccount ? IniValue(L"Account", L"name", NAMES[kAccount]) : NAMES[a_s];
 		name += InUse(a_s) ? L" - in use" : L"";
-		if (g_terminal) {
-			CharUpperW(name.data());
-		}
 		WriteDown(g_part[a_s].name, name);
 		if (a_s == kKey) {
 			return KeyNow({});
@@ -667,20 +628,19 @@
 		}
 	}
 
-	void PaintTerminal(const DRAWITEMSTRUCT& a_d, bool a_menu, bool a_here, bool a_strong)
+	void PaintButton(const DRAWITEMSTRUCT& a_d, bool a_menu, bool a_here, bool a_strong)
 	{
 		const auto dc = a_d.hDC;
 		auto r = a_d.rcItem;
 		const bool dim = a_d.itemState & ODS_DISABLED, background = a_d.itemState & ODS_SELECTED, focus = (a_d.itemState & ODS_FOCUS) && !(a_d.itemState & ODS_NOFOCUSRECT);
-		Fit(dc, a_d.hwndItem);
 		FillRect(dc, &r, g_background);
 		wchar_t t[80]{};
 		GetWindowTextW(a_d.hwndItem, t, 80);
-		CharUpperW(t);
 		SetBkMode(dc, TRANSPARENT);
-		const auto before = SelectObject(dc, a_menu ? g_strong : g_font);
+		const auto before = SelectObject(dc, a_menu ? g_strong : a_strong ? g_bold : g_font);
 		if (a_menu) {  // the line below opens around the open section
-			const auto b = CreateSolidBrush(TEXTS);
+			CharUpperW(t);
+			const auto b = CreateSolidBrush(ACCENT);
 			const int g = P(2), base = r.bottom - g, topOf = r.top + P(10);
 			const auto pen = [&](int x0, int y0, int x1, int y1) { const RECT l{ x0, y0, x1, y1 }; FillRect(dc, &l, b); };
 			if (a_here) {
@@ -692,29 +652,29 @@
 				pen(r.left, base, r.right, r.bottom);
 			}
 			DeleteObject(b);
-			SetTextColor(dc, a_here || focus ? TEXTS : WEAK);
+			SetTextColor(dc, a_here || focus ? ACCENT : WEAK);
 			r.bottom -= P(4);
 			DrawTextW(dc, t, -1, &r, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
 			if (focus) {
 				RECT m{ r.left + P(8), r.top + P(5), r.right - P(8), r.bottom - P(4) };
 				DrawTextW(dc, t, -1, &m, DT_SINGLELINE | DT_CALCRECT | DT_NOPREFIX);
 				const int l = m.right - m.left, x = (r.left + r.right - l) / 2, y = (r.top + r.bottom + m.bottom - m.top) / 2;
-				const auto c = CreateSolidBrush(TEXTS);
+				const auto c = CreateSolidBrush(ACCENT);
 				const RECT s{ x, y, x + l, y + P(1) };
 				FillRect(dc, &s, c);
 				DeleteObject(c);
 			}
 		} else {
-			const auto b = CreateSolidBrush(a_strong ? (background ? TEXTS : ACCENT) : background ? EDGE : BOX);
+			const auto b = CreateSolidBrush(a_strong ? ACCENT : background ? EDGE : BOX);
 			if (!dim) {
 				FillRect(dc, &r, b);
 			}
 			DeleteObject(b);
-			Frame(dc, r, dim ? DIM : a_strong ? ACCENT : EDGE);
+			Frame(dc, r, dim ? BOX : a_strong ? ACCENT : EDGE);
 			if (focus) {
 				RECT m = r;
 				InflateRect(&m, -P(3), -P(3));
-				Frame(dc, m, a_strong ? IN_TONE : TEXTS);
+				Frame(dc, m, a_strong ? IN_TONE : ACCENT);
 			}
 			SetTextColor(dc, dim ? DIM : a_strong ? IN_TONE : TEXTS);
 			DrawTextW(dc, t, -1, &r, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
@@ -725,52 +685,26 @@
 	void Paint(const DRAWITEMSTRUCT& a_d)
 	{
 		const int id = static_cast<int>(a_d.CtlID);
-		const bool menu = id >= MENU, here = menu && id - MENU == TabOf(g_sectionOf), dim = a_d.itemState & ODS_DISABLED, background = a_d.itemState & ODS_SELECTED;
+		const bool menu = id >= MENU, here = menu && id - MENU == TabOf(g_sectionOf), dim = a_d.itemState & ODS_DISABLED;
 		const bool one = id % 100 == ONE && (id >= (kMicrophone + 1) * 100 || InUse(static_cast<SectionOf>(id / 100 - 1)));  // of the three services, only the one in use stands out
 		const bool strong = !menu && (one || id % 100 == UNDERSTOOD) && !dim;
 		auto r = a_d.rcItem;
 		if (a_d.CtlType == ODT_COMBOBOX) {  // a name of the open list
 			if (a_d.itemID != static_cast<UINT>(-1)) {
 				const bool thisOne = a_d.itemState & ODS_SELECTED;
-				const auto b = CreateSolidBrush(thisOne ? ACCENT : BOX);
+				const auto b = CreateSolidBrush(thisOne ? CHOSEN : BOX);
 				FillRect(a_d.hDC, &r, b);
 				DeleteObject(b);
 				std::wstring t(static_cast<std::size_t>(SendMessageW(a_d.hwndItem, CB_GETLBTEXTLEN, a_d.itemID, 0)) + 1, L'\0');
 				SendMessageW(a_d.hwndItem, CB_GETLBTEXT, a_d.itemID, reinterpret_cast<LPARAM>(t.data()));
 				SetBkMode(a_d.hDC, TRANSPARENT);
-				SetTextColor(a_d.hDC, thisOne ? IN_TONE : TEXTS);
+				SetTextColor(a_d.hDC, TEXTS);
 				r.left += P(10);
 				DrawTextW(a_d.hDC, t.c_str(), -1, &r, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
 			}
 			return;
 		}
-		if (g_terminal) {
-			return PaintTerminal(a_d, menu, here, strong);
-		}
-		FillRect(a_d.hDC, &r, menu ? g_brushSide : g_background);
-		const auto colorOf = menu ? (here ? BOX : SIDE) : strong ? ACCENT : background ? EDGE : BOX;
-		const auto b = CreateSolidBrush(colorOf);
-		const bool focus = (a_d.itemState & ODS_FOCUS) && !(a_d.itemState & ODS_NOFOCUSRECT);
-		const auto c = CreatePen(PS_SOLID, focus ? P(2) : 1, focus ? TEXTS : menu || strong ? colorOf : dim ? BOX : EDGE);
-		const auto b0 = SelectObject(a_d.hDC, b), c0 = SelectObject(a_d.hDC, c), f0 = SelectObject(a_d.hDC, g_font);
-		RoundRect(a_d.hDC, r.left + (focus ? 1 : 0), r.top + (focus ? 1 : 0), r.right, r.bottom, P(8), P(8));
-		if (here) {
-			RECT t{ r.left + P(4), r.top + P(9), r.left + P(7), r.bottom - P(9) };
-			const auto x = CreateSolidBrush(ACCENT);
-			FillRect(a_d.hDC, &t, x);
-			DeleteObject(x);
-		}
-		wchar_t t[80]{};
-		GetWindowTextW(a_d.hwndItem, t, 80);
-		SetBkMode(a_d.hDC, TRANSPARENT);
-		SetTextColor(a_d.hDC, dim ? DIM : strong ? IN_TONE : menu && !here ? WEAK : TEXTS);
-		r.left += menu ? P(18) : 0;
-		DrawTextW(a_d.hDC, t, -1, &r, DT_SINGLELINE | DT_VCENTER | (menu ? DT_LEFT : DT_CENTER) | DT_NOPREFIX);
-		SelectObject(a_d.hDC, b0);
-		SelectObject(a_d.hDC, c0);
-		SelectObject(a_d.hDC, f0);
-		DeleteObject(b);
-		DeleteObject(c);
+		PaintButton(a_d, menu, here, strong);
 	}
 
 	// A speech balloon, drawn here: without this Windows shows the icon of any program.
@@ -905,47 +839,28 @@
 					MapWindowPoints(nullptr, a_w, reinterpret_cast<POINT*>(&m), 2);
 					InflateRect(&m, P(8), P(6));
 					FillRect(dc, &m, g_box);
-					Frame(dc, m, IsWindowEnabled(c) ? EDGE : DIM);
-					const auto line = CreateSolidBrush(g_terminal ? DIM : EDGE);
+					if (GetFocus() == c) {
+						Frame(dc, m, ACCENT);
+					}
+					const auto line = CreateSolidBrush(EDGE);
 					for (const int y : g_between) {
 						const RECT l{ m.left, y, m.right, y + 1 };
 						FillRect(dc, &l, line);
 					}
 					DeleteObject(line);
 				}
-				if (g_terminal) {
-					const auto line = CreateSolidBrush(TEXTS);
-					const int y = P(18) + P(38);
-					const RECT a{ 0, y - P(2), P(32), y }, b{ P(32 + 472), y - P(2), r.right, y };
-					FillRect(dc, &a, line);
-					FillRect(dc, &b, line);
-					DeleteObject(line);
-					RECT t{ P(12), r.bottom - P(38), r.right - P(12), r.bottom - P(10) };
-					FillRect(dc, &t, g_brushSide);
-					InflateRect(&t, -P(12), 0);
-					auto name = IniValue(L"Window", L"title", L"AI Companion Framework");
-					CharUpperW(name.data());
-					SetBkMode(dc, TRANSPARENT);
-					SetTextColor(dc, TEXTS);
-					const auto before = SelectObject(dc, g_font);
-					DrawTextW(dc, name.c_str(), -1, &t, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
-					SetTextColor(dc, WEAK);
-					DrawTextW(dc, L"OPENED FROM THE GAME'S MENU", -1, &t, DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_NOPREFIX);
-					SelectObject(dc, before);
-					EndPaint(a_w, &q);
-					return 0;
-				}
-				r.right = P(196);
-				FillRect(dc, &r, g_brushSide);
+				const auto line = CreateSolidBrush(ACCENT);
+				const int y = P(18) + P(38);
+				const RECT a{ 0, y - P(2), P(32), y }, b{ P(32 + 472), y - P(2), r.right, y };
+				FillRect(dc, &a, line);
+				FillRect(dc, &b, line);
+				DeleteObject(line);
+				RECT t{ P(32), r.bottom - P(38), r.right - P(32), r.bottom - P(10) };
 				SetBkMode(dc, TRANSPARENT);
-				SetTextColor(dc, TEXTS);
-				const auto before = SelectObject(dc, g_strong);
-				RECT t{ P(18), P(18), P(184), P(74) };
-				DrawTextW(dc, IniValue(L"Window", L"title", L"AI Companion Framework").c_str(), -1, &t, DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS);
-				SelectObject(dc, g_font);
-				SetTextColor(dc, WEAK);
-				t = { P(18), r.bottom - P(56), P(184), r.bottom - P(12) };
-				DrawTextW(dc, L"Part of the mod. Opened from the game's menu.", -1, &t, DT_WORDBREAK | DT_NOPREFIX);
+				SetTextColor(dc, RGB(168, 178, 170));
+				const auto before = SelectObject(dc, g_font);
+				DrawTextW(dc, IniValue(L"Window", L"title", L"AI Companion Framework").c_str(), -1, &t, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+				DrawTextW(dc, L"Opened from the game's menu", -1, &t, DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_NOPREFIX);
 				SelectObject(dc, before);
 				EndPaint(a_w, &q);
 				return 0;
@@ -960,13 +875,7 @@
 				const auto h = reinterpret_cast<HWND>(a_lp);
 				const bool box = a_m != WM_CTLCOLORSTATIC || h == g_part[kKey].field;  // a dimmed field asks for its color as if it were text
 				const bool weak = std::any_of(std::begin(g_part), std::end(g_part), [&](const Part& p) { return p.explain == h; });
-				const bool sentence = reinterpret_cast<HFONT>(SendMessageW(h, WM_GETFONT, 0, 0)) == g_font;
-				SetTextColor(dc, weak ? READING_WEAK : sentence ? READING : TEXTS);
-				if (g_terminal && !box) {
-					SetBkMode(dc, TRANSPARENT);
-					Fit(dc, h);
-					return reinterpret_cast<LRESULT>(g_background);
-				}
+				SetTextColor(dc, weak ? WEAK : TEXTS);
 				SetBkColor(dc, box ? BOX : BACKGROUND);  // the text changes in place: the background has to erase the previous one
 				return reinterpret_cast<LRESULT>(box ? g_box : g_background);
 			}
@@ -1013,18 +922,18 @@
 		}
 		Dress();
 		// Three services one below the other: on a small screen everything shrinks a little, so the window always fits.
-		const int height = (g_terminal ? 126 : 82) + 254 + 206 + (HasSection(kAccount) ? 206 : 0);
+		const int height = 126 + 254 + 206 + (HasSection(kAccount) ? 206 : 0);
 		RECT screen{};
 		SystemParametersInfoW(SPI_GETWORKAREA, 0, &screen, 0);
 		g_dpi = std::clamp(MulDiv(static_cast<int>(screen.bottom - screen.top), 96, height + 40), 72, static_cast<int>(GetDpiForSystem()));
-		g_background = Background();
-		g_brushSide = CreateSolidBrush(SIDE);
+		g_background = CreateSolidBrush(BACKGROUND);
 		g_box = CreateSolidBrush(BOX);
 		const auto letter = [](int a_t, int a_weight, const wchar_t* a_f) { return CreateFontW(-P(a_t), 0, 0, 0, a_weight, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, a_f); };
-		const auto* kind = g_terminal ? L"Bahnschrift SemiCondensed" : L"Segoe UI";  // the titles; what is read as a sentence is always the plain one
 		g_font = letter(14, FW_NORMAL, L"Segoe UI");
-		g_strong = letter(g_terminal ? 19 : 16, FW_SEMIBOLD, kind);
-		const auto title = letter(22, FW_SEMIBOLD, kind), code = letter(28, FW_SEMIBOLD, L"Consolas");
+		g_bold = letter(14, FW_SEMIBOLD, L"Segoe UI");
+		g_name = letter(16, FW_SEMIBOLD, L"Segoe UI");
+		g_strong = letter(19, FW_SEMIBOLD, L"Bahnschrift SemiCondensed");  // the tabs
+		const auto title = letter(20, FW_SEMIBOLD, L"Segoe UI"), code = letter(28, FW_SEMIBOLD, L"Consolas");
 		WNDCLASSW c{};
 		c.lpfnWndProc = Window;
 		c.hInstance = a_i;
@@ -1032,7 +941,7 @@
 		c.hCursor = LoadCursorW(nullptr, IDC_ARROW);
 		c.hIcon = IconOf(GetSystemMetrics(SM_CXICON));
 		RegisterClassW(&c);
-		RECT r{ 0, 0, P(g_terminal ? 536 : 716), P(height) };
+		RECT r{ 0, 0, P(536), P(height) };
 		constexpr DWORD STYLE = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
 		AdjustWindowRectExForDpi(&r, STYLE, FALSE, 0, static_cast<UINT>(g_dpi));
 		const int lw = r.right - r.left, lh = r.bottom - r.top;
@@ -1040,25 +949,23 @@
 		SendMessageW(w, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(IconOf(GetSystemMetrics(SM_CXSMICON))));
 		const BOOL darkOne = TRUE;
 		DwmSetWindowAttribute(w, 20, &darkOne, sizeof(darkOne));  // DWMWA_USE_IMMERSIVE_DARK_MODE
-		if (g_terminal) {  // Windows 11: the edge, the top bar and the name on it
-			DwmSetWindowAttribute(w, 34, &EDGE, sizeof(EDGE));
-			DwmSetWindowAttribute(w, 35, &BACKGROUND, sizeof(BACKGROUND));
-			DwmSetWindowAttribute(w, 36, &TEXTS, sizeof(TEXTS));
-		}
+		// Windows 11: the edge, the top bar and the name on it
+		DwmSetWindowAttribute(w, 34, &EDGE, sizeof(EDGE));
+		DwmSetWindowAttribute(w, 35, &BACKGROUND, sizeof(BACKGROUND));
+		DwmSetWindowAttribute(w, 36, &ACCENT, sizeof(ACCENT));
 		const auto make = [&](std::vector<HWND>& a_spot, const wchar_t* a_c, const wchar_t* a_t, DWORD a_e, int x, int y, int l, int a, int a_id, HFONT a_f) {
 			const auto h = CreateWindowExW(0, a_c, a_t, WS_CHILD | a_e, P(x), P(y), P(l), P(a), w, reinterpret_cast<HMENU>(static_cast<INT_PTR>(a_id)), a_i, nullptr);
 			SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(a_f), TRUE);
 			a_spot.push_back(h);
 			return h;
 		};
-		const int X = g_terminal ? 32 : 220, Y = g_terminal ? 16 : 0;  // on the terminal, the sections stay on top
-		constexpr int L = 472;
+		constexpr int X = 32, Y = 16, L = 472;
 		constexpr DWORD BUTTON = WS_TABSTOP | BS_OWNERDRAW;
 		for (int i = 0; i < kSections; ++i) {
 			std::vector<HWND> x;
 			g_windowMenu[i] = make(x, L"BUTTON", TabName(i), BUTTON, 8, 92 + (i == kMicrophone) * 42, 180, 36, MENU + i, g_font);
 		}
-		if (g_terminal) {  // each tab as wide as its name, and what is left shared out, with no gap between them
+		{  // each tab as wide as its name, and what is left shared out, with no gap between them
 			const auto dc = GetDC(w);
 			const auto before = SelectObject(dc, g_strong);
 			int l[kSections]{}, leftOver = P(X + L) - P(X), howMany = 0;
@@ -1091,10 +998,6 @@
 			p.three = make(p.everyone, L"BUTTON", a_three, BUTTON, X + a_l + 150, a_y, a_s == kMicrophone ? 150 : 130, 36, n + THREE, g_font);
 			p.stateOf = make(p.everyone, L"STATIC", L"", SS_NOPREFIX, X, a_y + a_state, L, a_s == kMicrophone ? 54 : 40, 0, g_font);
 		};
-		if (!g_terminal) {
-			make(g_part[kKey].everyone, L"STATIC", TabName(kKey), 0, X, 20, L, 32, 0, title);
-			make(g_part[kMicrophone].everyone, L"STATIC", TabName(kMicrophone), 0, X, 20, L, 32, 0, title);
-		}
 		// One service below the other: name, explanation, what it needs, how it is.
 		int y = 60 + Y;
 		const auto service = [&](SectionOf a_s, const wchar_t* a_explain, const wchar_t* a_one, const wchar_t* a_two, const wchar_t* a_three, int a_l) {
@@ -1102,7 +1005,7 @@
 			if (a_s != kKey && HasSection(a_s)) {
 				g_between.push_back(P(y - 16));
 			}
-			p.name = make(p.everyone, L"STATIC", NAMES[a_s], SS_NOPREFIX, X, y, a_s == kAccount ? 250 : L, 24, 0, g_strong);
+			p.name = make(p.everyone, L"STATIC", NAMES[a_s], SS_NOPREFIX, X, y, a_s == kAccount ? 250 : L, 24, 0, g_name);
 			p.explain = make(p.everyone, L"STATIC", a_explain, SS_NOPREFIX, X, y + 34, L, 42, 0, g_font);
 			if (a_s == kKey) {
 				p.field = make(p.everyone, L"EDIT", L"", WS_TABSTOP | ES_PASSWORD | ES_AUTOHSCROLL, X + 8, y + 94, L - 16, 20, 100 + FIELD, g_font);
