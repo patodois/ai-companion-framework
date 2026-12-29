@@ -39,6 +39,10 @@ int main()
 	{
 		const std::string n = "Hadsworth\nLantern Hills\nWalter Garvin\nBandit\nTessa\n";
 		OK(ditado::Nomes("Badsworth, wait here.", n) == "Hadsworth, wait here." && ditado::Nomes("Is that hads worth?", n) == "Is that Hadsworth?");
+		const std::string m = "Warder\nWardens\nLantern Hills\nWarder = warded, war dear\nTimber Wolf = x\r\n";
+		OK(ditado::Nomes("He warded the door, war dear.", m) == "He warded the door, war dear." && ditado::Nomes("The wardenz ran", m) == "The Wardens ran" && ditado::Nomes("a wardar", m) == "a Warder");
+		OK(ditado::Nomes("Hadsworth's and Badsworths, two bandits.", n) == "Hadsworth's and Hadsworths, two Bandits.");
+		OK(ditado::ListaDeNomes(m, 9) == "Warder, Wardens, Lantern Hills, Timber Wolf" && ditado::ListaDeNomes(m, 1) == "Warder" && ditado::ListaDeNomes("", 9).empty());
 		OK(ditado::Curto("Brazilian Portuguese") == "pt" && ditado::Curto("").empty());
 		{
 			// fala de mentira: um tom de 150 Hz que treme, com barulho de fundo por baixo

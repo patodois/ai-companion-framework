@@ -48,6 +48,8 @@ Put one or more of these in `engine\speech`, without changing the start of the n
 | `parakeet-tdt-0.6b-v3-q8_0.gguf` | 0.9 GB | English, Portuguese, Spanish, French, German, Italian, Polish, Russian | CC BY 4.0 | `parakeet_tdt` |
 | `moonshine-streaming-small-q8_0.gguf` | 0.3 GB | English | MIT | `moonshine_asr` |
 
+The game can send the names of its world with each recording. Words that come out a letter or two away from one of them are corrected. Cohere Transcribe also gets the list before it listens, which only newer versions of audio.cpp use.
+
 **To change between them**, the game sends `Microphone.engine`. `best` takes the first of the table that is in the folder and knows the player's language. `windows` uses the one that comes with Windows, which makes far more mistakes.
 
 **To use any other model of audio.cpp**, write it in `settings.ini`. It is used instead of the others, whatever the game asked for:

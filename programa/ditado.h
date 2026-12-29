@@ -17,6 +17,7 @@
 #include <atomic>
 #include <cmath>
 #include <numeric>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -112,6 +113,29 @@ namespace ditado
 
 	// O reconhecedor nao conhece os nomes do jogo: "Hawthorne" sai "Hall thorn". Troca uma ou duas palavras seguidas que, juntas,
 	// ficam a poucas letras de um nome. a_nomes: um por linha; so os de uma palavra com seis letras ou mais.
+	// "Nome = palavra, duas palavras": o que soa parecido e nunca vira esse nome ("Hawthorne = how torn").
+	inline std::string SoNome(const std::string& a_linha)
+	{
+		const auto s = a_linha.substr(0, a_linha.find('='));
+		const auto a = s.find_first_not_of(" \t\r"), b = s.find_last_not_of(" \t\r");
+		return a == s.npos ? std::string{} : s.substr(a, b - a + 1);
+	}
+	// Para o modelo que aceita uma lista antes de ouvir. O separador e a virgula.
+	inline std::string ListaDeNomes(const std::string& a_nomes, std::size_t a_max)
+	{
+		std::vector<std::string> v;
+		std::istringstream f(a_nomes);
+		for (std::string l; v.size() < a_max && std::getline(f, l);) {
+			if (auto x = SoNome(l); x.size() >= 3 && x.find_first_of(",;\"\\[]") == x.npos && std::find(v.begin(), v.end(), x) == v.end()) {
+				v.push_back(std::move(x));
+			}
+		}
+		std::string r;
+		for (const auto& x : v) {
+			r += (r.empty() ? "" : ", ") + x;
+		}
+		return r;
+	}
 	inline std::string Nomes(const std::string& a_t, const std::string& a_nomes)
 	{
 		const auto so = [](std::string_view a_s) {
@@ -137,29 +161,56 @@ namespace ditado
 			return v.back();
 		};
 		std::vector<std::string> p, nomes;
+		std::set<std::pair<std::string, std::string>> nunca;  // nome, palavra
 		std::istringstream f(a_t), n(a_nomes);
 		for (std::string x; f >> x;) {
 			p.push_back(x);
 		}
-		for (std::string x; std::getline(n, x);) {
-			if (x.size() >= 6 && so(x).size() == x.size()) {
+		for (std::string l; std::getline(n, l);) {
+			const auto x = SoNome(l);
+			if (x.size() < 6 || so(x).size() != x.size()) {
+				continue;
+			}
+			if (std::find(nomes.begin(), nomes.end(), x) == nomes.end()) {
 				nomes.push_back(x);
+			}
+			if (const auto i = l.find('='); i != l.npos) {
+				std::istringstream f2(l.substr(i + 1));
+				for (std::string q; std::getline(f2, q, ',');) {
+					nunca.emplace(x, so(q));
+				}
 			}
 		}
 		std::string r;
 		for (std::size_t i = 0; i < p.size();) {
 			std::size_t usa = 1;
 			std::string e = p[i];
+			// O nome como fica na frase, com o plural ou o 's que ja tinha. Vazio = nao e nome.
 			const auto acha = [&](const std::string& a_s) {
 				const auto s = so(a_s);
-				return std::find_if(nomes.begin(), nomes.end(), [&](const std::string& x) { return s.size() >= 5 && longe(s, so(x)) <= x.size() / 4; });
+				std::string melhor;
+				std::size_t menor = 99;
+				for (const auto& x : nomes) {  // o mais parecido; empate, o que veio antes
+					const auto n2 = so(x);
+					const bool fim = s.size() > 5 && s.back() == 's' && n2.back() != 's';
+					const auto raiz = fim ? s.substr(0, s.size() - 1) : s;
+					if (s.size() < 5 || nunca.contains({ x, s }) || nunca.contains({ x, raiz })) {
+						continue;
+					}
+					const auto a = longe(s, n2), b = fim ? longe(raiz, n2) : 99;
+					if (const auto d = std::min(a, b); d <= x.size() / 4 && d < menor) {
+						menor = d;
+						melhor = x + (b < a ? a_s.find("'s") != a_s.npos ? "'s" : "s" : "");
+					}
+				}
+				return melhor;
 			};
 			// Junta duas so se nenhuma delas ja e um nome sozinha: "me Hawthorne" nao perde o "me".
-			if (const auto um = acha(p[i]); um != nomes.end()) {
-				e = *um + Ponto(p[i]);
-			} else if (i + 1 < p.size() && acha(p[i + 1]) == nomes.end()) {
-				if (const auto dois = acha(p[i] + p[i + 1]); dois != nomes.end()) {
-					e = *dois + Ponto(p[i + 1]);
+			if (const auto um = acha(p[i]); !um.empty()) {
+				e = um + Ponto(p[i]);
+			} else if (i + 1 < p.size() && acha(p[i + 1]).empty()) {
+				if (const auto dois = acha(p[i] + p[i + 1]); !dois.empty()) {
+					e = dois + Ponto(p[i + 1]);
 					usa = 2;
 				}
 			}

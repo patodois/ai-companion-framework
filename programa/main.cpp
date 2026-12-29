@@ -1042,7 +1042,7 @@ namespace
 	}
 
 	// Falso = o modelo nao trabalhou. O som vai so para este PC, e nunca para um arquivo.
-	bool EscreveLocal(const Escolhido& a_e, const std::vector<std::int16_t>& a_som, const std::string& a_lingua, std::string& a_texto)
+	bool EscreveLocal(const Escolhido& a_e, const std::vector<std::int16_t>& a_som, const std::string& a_lingua, const std::string& a_nomes, std::string& a_texto)
 	{
 		if (a_e.modelo.empty() || !LigaEscriba(a_e)) {
 			return false;
@@ -1054,6 +1054,10 @@ namespace
 		auto corpo = parte("model") + "\r\n\r\nescriba\r\n";
 		if (!a_lingua.empty() && a_e.familia == L"cohere_asr2") {
 			corpo += parte("language") + "\r\n\r\n" + a_lingua + "\r\n";
+		}
+		// Os nomes do jogo, antes de ouvir. O motor que ainda nao usa a lista a ignora.
+		if (const auto l = a_e.familia == L"cohere_asr2" ? ditado::ListaDeNomes(a_nomes, 500) : ""s; !l.empty()) {
+			corpo += parte("prompt") + "\r\n\r\n" + l + "\r\n";
 		}
 		corpo += parte("file") + "; filename=\"a.wav\"\r\nContent-Type: audio/wav\r\n\r\n" + util::FazWav(w) + "\r\n--aicompanion--\r\n";
 		std::string b;
@@ -1213,9 +1217,9 @@ namespace
 		return p.empty() ? std::nullopt : util::LeWav(util::Le(p).value_or(""));
 	}
 	// Volta quem escreveu.
-	const char* Escreve(const Escolhido& a_escriba, const std::vector<std::int16_t>& a_fala, const std::string& a_lingua, std::string& a_texto, std::string& a_erro)
+	const char* Escreve(const Escolhido& a_escriba, const std::vector<std::int16_t>& a_fala, const std::string& a_lingua, const std::string& a_nomes, std::string& a_texto, std::string& a_erro)
 	{
-		if (EscreveLocal(a_escriba, a_fala, a_lingua, a_texto)) {
+		if (EscreveLocal(a_escriba, a_fala, a_lingua, a_nomes, a_texto)) {
 			return "o modelo local";
 		}
 		const auto o = ditado::Escreve(a_fala, U8(Ini(L"Model", L"language", L"")));
@@ -1279,7 +1283,7 @@ namespace
 			} else {
 				const auto fala = voz.Corta(som);
 				aquece.join();
-				quem = Escreve(escriba, fala, lingua, texto, erro);
+				quem = Escreve(escriba, fala, lingua, nomes, texto, erro);
 				texto = ditado::Nomes(texto, nomes);
 				erro = texto.empty() && erro.empty() ? "I did not catch that." : erro;
 			}

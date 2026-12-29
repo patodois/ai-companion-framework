@@ -49,7 +49,7 @@
 				r->som = util::FazWav(w);
 				aquece.join();
 				std::string texto, erro;
-				Escreve(escriba, fala, lingua, texto, erro);
+				Escreve(escriba, fala, lingua, {}, texto, erro);
 				if (!escriba.modelo.empty() && !LigaEscriba(escriba)) {
 					r->estado += L" Your speech model did not start, so Windows wrote this down.";
 				}
