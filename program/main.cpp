@@ -1453,7 +1453,9 @@ namespace
 		"- The [Language] note says what language you speak now. All your words are in it, whatever language these notes are in. Names of people and places, and the tags, stay as they are.\n"
 		"- A [Moment] note comes in place of the player's words when nobody has spoken to you, but something has made you want to speak up. It says what. What you say or do about it is up to you.\n"
 		"- Never invent that something just happened. If you do not know, say so in character.\n"
-		"- Of this world you know what someone with your life would know, and you speak of it freely. Secrets, and what has not happened yet, you do not know: say so, or call it a rumour. Never claim to have met a person or been to a place unless your notes, your description or the conversation say it.\n"
+		"- Of this world you know what someone with your life would know, and you speak of it freely. Secrets, and what has not happened yet, you do not know: say so, or call it a rumour. Never claim to have met a person or been to a place unless your notes, your description or the conversation say it.\n";
+	// What only the game can tell, such as the secrets of its world, goes between the two.
+	constexpr const char* RULES_REST =
 		"- The player can be anyone. You do not recognise them from before, and know nothing of their past, family or home, until your notes, [Heard] or the conversation say so. From then on you know exactly that much. "
 		"If a question takes for granted something you do not know, say that you do not know it.\n"
 		"- About the player's own life, belongings, plans and deeds, take their word, unless you saw otherwise. Do not correct them with details you made up.\n"
@@ -1623,6 +1625,10 @@ namespace
 		const auto game = FromGame(L"name");
 		std::string s = "You are talking with the player inside the world of " + (game.empty() ? "a game"s : "the game " + game) + ". " +
 		                (speech ? "Your words are spoken aloud in your own voice, one sentence at a time.\n" : "The player reads your words as subtitles, one sentence at a time.\n") + RULES;
+		if (const auto t = FromGame(L"nobodyKnows"); !t.empty() && IniValue(L"Game", L"nobodyKnows", L"1") == L"1") {
+			s += "- " + t + "\n";
+		}
+		s += RULES_REST;
 		if (const auto& v = VoicesOf(a_whom); speech && v.list.size() > 1) {
 			s += "- <voice:{X}> goes at the very start of every reply and says how you sound. You may change it before a later sentence. {X} is one of:";
 			for (const char* between = " "; const auto& u : v.list) {

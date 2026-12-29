@@ -78,6 +78,7 @@ Keys for this message. All are optional, and without them the framework speaks o
 | `World.feelings` | What `<feel:X>` accepts, such as `nice, mean`. Without it, the model is not told of `<feel>`. |
 | `World.languageNote` | One sentence added when the character does not speak English. |
 | `World.pictureNote` | What a picture of your game does not show well, so the model does not misread it. |
+| `World.nobodyKnows` | What nobody in the world of your game knows, as a rule for the character, in one line. Say that the thing is unknown, never the answer. |
 | `World.memoryExample` | One example for the memory notes: `fact \|\| the words that prove it` (without the backslashes). |
 | `Words.<language>` | Common words of a language, separated by spaces, used to tell which language a short line is in. One line per language, in order of preference. If you send any, they replace the framework's own small lists. |
 
@@ -150,6 +151,7 @@ Send them right after the hello, and again when the player changes something. Wh
 | `Game.actionList` | empty | What `<do:X>` accepts now, each with a short explanation, separated by commas. `{N}` stands for a number of the situation's list. |
 | `Game.actionNotes` | empty | What the player's words may mean for those actions. |
 | `Game.feelings` | `1` | Whether `<feel:X>` exists. It also needs `World.feelings`. |
+| `Game.nobodyKnows` | `1` | Whether the rule in `World.nobodyKnows` counts for this character. Send `0` for someone who does know. With an account it is not sent: the server does not take it yet. |
 | `Game.sight` | `1` | Whether the character may ask to look. |
 | `Game.mirror`, `Game.lookAround` | `1` | Looking at themselves; up, down and to the sides. |
 | `Body.look`, `Body.come` | `0` | Glances, and walking up to the player. |
