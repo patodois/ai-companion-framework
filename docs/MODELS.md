@@ -42,9 +42,9 @@ Put one or more of these in `engine\speech`, without changing the start of the n
 
     [Microphone]
     model=C:\path\to\another-model.gguf
-    family=granite_speech5
+    family=granite5asr
 
-Then open the microphone window and press **Test**: it shows what was understood.
+Then open the microphone window and press **Test**. It shows what was understood, and says so when the model did not start: the `family` is probably wrong, or your audio.cpp is older than the model.
 
 ## If it does not work
 

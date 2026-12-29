@@ -50,6 +50,9 @@
 				aquece.join();
 				std::string texto, erro;
 				Escreve(escriba, fala, lingua, texto, erro);
+				if (!escriba.modelo.empty() && !LigaEscriba(escriba)) {
+					r->estado += L" Your speech model did not start, so Windows wrote this down.";
+				}
 				r->texto = !texto.empty() ? L"\u201C" + W(texto) + L"\u201D" : W(erro.empty() ? "No words were understood." : erro);
 			}
 		}
