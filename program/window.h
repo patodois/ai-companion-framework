@@ -1088,7 +1088,7 @@
 			const int n = (a_s + 1) * 100;
 			p.one = make(p.everyone, L"BUTTON", a_one, BUTTON, X, a_y, a_l, 36, n + ONE, g_font);
 			p.two = make(p.everyone, L"BUTTON", a_two, BUTTON, X + a_l + 10, a_y, 130, 36, n + TWO, g_font);
-			p.three = make(p.everyone, L"BUTTON", a_three, BUTTON, X + a_l + 150, a_y, 130, 36, n + THREE, g_font);
+			p.three = make(p.everyone, L"BUTTON", a_three, BUTTON, X + a_l + 150, a_y, a_s == kMicrophone ? 150 : 130, 36, n + THREE, g_font);
 			p.stateOf = make(p.everyone, L"STATIC", L"", SS_NOPREFIX, X, a_y + a_state, L, a_s == kMicrophone ? 54 : 40, 0, g_font);
 		};
 		if (!g_terminal) {
