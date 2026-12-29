@@ -123,6 +123,7 @@ A remark is a line nobody asked for: something happened, and the character may s
 | 12 | End | the answer to this id is complete | |
 | 18 | No remark | this remark will not come; your game may say its own line | |
 | 13 | Notice | a short message for the player | |
+| 23 | Engine | `loading` when the voice engine starts to open, then `ready`, or `off` if it did not open. Opening it is heavy: tell the player, so that a slow moment has an explanation. | |
 | 15 | Memory | the character; `id` is `load` | the number to keep in the save |
 | 16 | Dictation | what the player said to the microphone | why it failed, if it did |
 | 20 | Level | microphone volume from `0` to `100`; `-` = stopped listening, writing it down | |

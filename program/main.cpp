@@ -915,6 +915,17 @@ namespace
 	std::wstring EnginePath() { return IniValue(L"Voice", L"engine", InEngineFolder(L"audiocpp_server.exe").c_str()); }
 	std::wstring VoicePath() { return IniValue(L"Voice", L"model", InEngineFolder(L"voice.gguf").c_str()); }
 
+	void ComeBack(std::uint32_t a_kind, std::uint32_t a_id, std::string a_t, std::string a_x = {});
+	// The game may tell the player: opening the engine is heavy, and until it ends there is no voice. Only the engine's own thread calls it.
+	void TellEngine(const char* a_state)
+	{
+		static std::string last = "off";
+		if (last != a_state) {
+			last = a_state;
+			ComeBack(channel::kEngine, 0, last);
+		}
+	}
+
 	bool StartVoice(bool a_bits = true)
 	{
 		auto engine = EnginePath();
@@ -924,6 +935,7 @@ namespace
 			Log("voice: %s is missing; subtitles only", !fs::exists(engine, ec) ? "the engine" : "the model");
 			return false;
 		}
+		TellEngine("loading");
 		// Audio8 is the default model; another only if settings.ini says so. It keeps each recording already prepared.
 		const auto family = IniValue(L"Voice", L"family", fs::path(model).filename().wstring().starts_with(L"longcat") ? L"longcat_audiodit2" : L"audio8_tts");
 		g_severalRecordings = family == L"audio8_tts";
@@ -1168,6 +1180,7 @@ namespace
 				Log("voice: the engine crashed too many times; subtitles only");
 				ok = false;
 				g_voice = 2;
+				TellEngine("off");
 			}
 			std::string whom;
 			{
@@ -1194,11 +1207,12 @@ namespace
 			if (firstOne) {
 				firstOne = false;
 				g_voice = ok ? 1 : 2;
+				TellEngine(ok ? "ready" : "off");
 			}
 		}
 	}
 
-	void ComeBack(std::uint32_t a_kind, std::uint32_t a_id, std::string a_t, std::string a_x = {})
+	void ComeBack(std::uint32_t a_kind, std::uint32_t a_id, std::string a_t, std::string a_x)
 	{
 		std::scoped_lock l(g_inboundGuard);
 		channel::SendTo(g_comeBack, { a_kind, a_id, std::move(a_t), std::move(a_x) });
@@ -1434,6 +1448,7 @@ namespace
 		"- Only the words you say: no stage directions, no asterisks, no lists, no emoji, no quotation marks around your speech.\n"
 		"- A line that starts with \"Player:\" is the player speaking to you. Never write that label yourself.\n"
 		"- [Heard] is what was said and what happened near you since you last talked, in order. Speech carries the name of whoever said it; under your own name, what you said. What happened is in parentheses: you were there and noticed it. \"Player (to someone):\" is the player speaking to that person, not to you, unless the name is yours.\n"
+		"- You hear the player, and hearing slips: often a word in their line is not the one they said, but another that sounds like it. When a word is odd for the moment, look for the one that sounds alike and fits what is around you, what you can do, or the talk so far, and take the line as if you had heard that one: answer it, and act on it. Never repeat the odd word, joke about it or mention it. Ask them to say it again only when nothing fits.\n"
 		"- The [Situation] note is what you can see around you right now. Use it only when it matters, and never read it out.\n"
 		"- The [Language] note says what language you speak now. All your words are in it, whatever language these notes are in. Names of people and places, and the tags, stay as they are.\n"
 		"- A [Moment] note comes in place of the player's words when nobody has spoken to you, but something has made you want to speak up. It says what. What you say or do about it is up to you.\n"
@@ -1460,7 +1475,7 @@ namespace
 		".\n"
 		"  {N} is the number of someone or something in the [Situation] list, never a name. If it is not on the list, you cannot see it: say so and use no tag.\n"
 		"  You may refuse in character: then use no tag. Never say that something is done, only that you are about to do it. The next [Situation] tells you how it went.\n"
-		"  Judge what the player wants you to do now, whatever words they use.";
+		"  Judge what the player wants you to do now, whatever words they use, and whatever word you misheard: an order with one wrong word is still an order.";
 	constexpr const char* RULES_NO_ORDERS =
 		"\n"
 		"  Use no tag when they tell you not to do it, speak of later or of a condition, ask a question, make a remark, or talk to someone else by name. If it is not clear whom or what they mean, ask.\n";
@@ -1915,14 +1930,6 @@ namespace
 		}
 		if (!m.right) {
 			ComeBack(channel::kNotice, a_q.id, "The AI model address is not valid. Fix it in the menu.");
-			g_forVoice.Put({ channel::kFinishAt, a_q.id, {}, {} });
-			return;
-		}
-		if (m.account && !Speech() && IniValue(L"Account", L"speechless", L"0") != L"1") {  // the server online does not have these rules yet; when it does, this goes away
-			if (remark) {
-				return giveUp();
-			}
-			ComeBack(channel::kNotice, a_q.id, "Your account does not work with animals yet. Choose another service in the menu to talk to them.");
 			g_forVoice.Put({ channel::kFinishAt, a_q.id, {}, {} });
 			return;
 		}

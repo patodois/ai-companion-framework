@@ -51,6 +51,7 @@ namespace channel
 		kFinishAt = 12,       // back: the answer with this id is over
 		kAction = 14,      // back: text = what the character decided to do, for example "do attack 3" or "feel nice"
 		kNotice = 13,     // back: a short sentence for the corner of the screen
+		kEngine = 23,     // back: text = "loading" when the voice engine starts to open, then "ready", or "off" if it did not open
 		kDictation = 16,    // back: id = number of the listening; text = what the player said into the microphone; extra = why it did not work, if it did not
 		kGesture = 17,     // back: before the line it belongs to; text = "look player", "emote scan high"; extra = at what point of the line, from 0 to 1
 		kFailed = 18,    // back: the remark with this id is not coming; the game says its own
