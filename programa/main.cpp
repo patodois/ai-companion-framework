@@ -1280,7 +1280,8 @@ namespace
 		conta::Personagem p;
 		p.mundo = { DoJogo(L"name"), DoJogo(L"feelings"), DoJogo(L"languageNote"), DoJogo(L"pictureNote"), DoJogo(L"memoryExample") };
 		p.perfil = LeArquivo(g_quemSao / a_quem / "profile.txt");
-		if (TemVoz(a_quem)) {
+		p.fala = Fala();
+		if (p.fala && TemVoz(a_quem)) {
 			for (const auto& u : VozesDe(a_quem).lista) {
 				p.ocasioes.push_back(u.ocasiao);
 			}
@@ -1573,7 +1574,7 @@ namespace
 			g_paraVoz.Poe({ canal::kFim, a_q.id, {}, {} });
 			return;
 		}
-		if (m.conta && !Fala()) {  // o servidor ainda nao tem estas regras
+		if (m.conta && !Fala() && Ini(L"Account", L"speechless", L"0") != L"1") {  // o servidor no ar ainda nao tem estas regras; quando tiver, isto sai
 			if (comenta) {
 				return desiste();
 			}
@@ -1624,8 +1625,11 @@ namespace
 		// As notas so mudam junto com o corte da conversa; ate la o comeco do pedido e sempre o mesmo.
 		const bool fala = Fala();
 		const auto notas = fala && Lembrar() ? memoria::Bloco(sabe, Retrato()) : std::string{};
-		if (!fala && sabe.trocas.size() > 6) {  // um animal so guarda o que acabou de acontecer
-			sabe.trocas.erase(sabe.trocas.begin(), sabe.trocas.end() - 6);
+		if (!fala) {  // um animal so guarda o que acabou de acontecer
+			sabe.trocas.erase(sabe.trocas.begin(), sabe.trocas.end() - static_cast<std::ptrdiff_t>(std::min<std::size_t>(sabe.trocas.size(), 6)));
+			sabe.sobre.clear();
+			sabe.fatos.clear();
+			sabe.momentos.clear();
 		}
 		const auto msg = [](const char* a_quem, const std::string& a_t) { return "{\"role\":\"" + std::string(a_quem) + "\",\"content\":" + json::Aspas(a_t) + "}"; };
 		const auto folego = FolegoDaVoz();

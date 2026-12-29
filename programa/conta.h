@@ -80,6 +80,7 @@ namespace conta
 		std::vector<std::string> ocasioes;
 		double temperatura{ 1.0 };
 		int segundos{ 60 };
+		bool fala{ true };  // falso = um animal: so vai quando e falso, e o servidor usa as regras curtas
 		bool memoria{ true }, sobre{ true }, age{ false }, sente{ true }, ve{ true }, espelho{ true }, lados{ true }, olha{ false }, vem{ false };
 		std::string acoes, notasDasAcoes, gestos, rostos;
 		double letrasPorToken{ 3.0 };
@@ -114,7 +115,7 @@ namespace conta
 		poe("memoryExample", Ate(a_p.mundo.exemplo, 300));
 		char n[64]{};
 		std::snprintf(n, sizeof(n), "\"temperature\":%.1f,\"maxSeconds\":%d", std::clamp(a_p.temperatura, 0.0, 1.5), std::clamp(a_p.segundos, 10, SEGUNDOS));
-		std::string b = "{" + campo("kind", a_tipo) + ",\"world\":{" + mundo + "}," + campo("profile", Ate(a_p.perfil, MAX_PERFIL)) + ",\"occasions\":" + Textos(a_p.ocasioes, 30, MAX_OCASIOES) +
+		std::string b = "{" + campo("kind", a_tipo) + ",\"world\":{" + mundo + "}," + campo("profile", Ate(a_p.perfil, MAX_PERFIL)) + (a_p.fala ? "" : ",\"speech\":false") + ",\"occasions\":" + Textos(a_p.ocasioes, 30, MAX_OCASIOES) +
 		                ",\"settings\":{" + n + chave("memory", a_p.memoria) + chave("aboutPlayer", a_p.sobre) + chave("actions", a_p.age) + "," + campo("actionList", Ate(a_p.acoes, MAX_ACOES)) + "," +
 		                campo("actionNotes", Ate(a_p.notasDasAcoes, MAX_NOTAS)) + chave("feelings", a_p.sente) + chave("sight", a_p.ve) + chave("mirror", a_p.espelho) + chave("lookAround", a_p.lados) +
 		                chave("look", a_p.olha) + chave("come", a_p.vem) + "," + campo("emotes", Lista(a_p.gestos, MAX_GESTOS)) + "," + campo("faces", Lista(a_p.rostos, MAX_GESTOS)) +
