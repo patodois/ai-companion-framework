@@ -722,10 +722,20 @@ namespace
 	{
 		static std::mutex m;
 		static std::map<std::string, Vozes> todas;
+		static std::map<std::string, std::uint64_t> vazias;  // as gravacoes podem chegar com o jogo ja aberto: olha de novo de vez em quando
+		static const Vozes NADA;
 		std::scoped_lock l(m);
 		const auto de = [&](const std::string& a_p) -> const Vozes& {
-			const auto i = todas.find(a_p);
-			return i != todas.end() ? i->second : todas.emplace(a_p, LeVozes(a_p)).first->second;
+			if (const auto i = todas.find(a_p); i != todas.end()) {
+				return i->second;
+			}
+			auto& olhei = vazias[a_p];
+			if (olhei && GetTickCount64() - olhei < 2000) {
+				return NADA;
+			}
+			olhei = GetTickCount64();
+			auto v = LeVozes(a_p);
+			return v.lista.empty() ? NADA : todas.emplace(a_p, std::move(v)).first->second;
 		};
 		// Uma pasta com o nome da voz do jogo dentro da pasta dele vale para aquele corpo: voices/ana/robot.
 		if (const auto corpo = U8(Ini(L"Voice", L"body", L"")); util::IdCerto(corpo)) {
