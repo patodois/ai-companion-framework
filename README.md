@@ -22,7 +22,7 @@ It belongs to no game in particular. Any game or mod can use it.
 The player chooses:
 
 - **Online, with a key:** DeepSeek, OpenRouter, OpenAI or Claude, paid from the player's own account there.
-- **Online, with a plan:** the ChatGPT plan the player already has. They sign in on OpenAI's own page.
+- **Online, with a plan:** the ChatGPT plan the player already has or a Fiandra account.
 - **On the PC:** Ollama or LM Studio, with no key.
 - **Any other** service that speaks the OpenAI chat, OpenAI Responses or Anthropic Messages format.
 
