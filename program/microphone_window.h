@@ -107,7 +107,7 @@
 			const bool ok = WritePrivateProfileStringW(L"Microphone", L"input", which ? which->id.c_str() : nullptr, (g_personal / "settings.ini").c_str());
 			Say(kMicrophone, ok ? L"Saved. The game uses it from now on. Press Test to try it." : L"I could not save this choice.");
 			WriteDown(g_iHeard, L"");
-		} else if (a_n == UM) {
+		} else if (a_n == ONE) {
 			if (g_testing) {  // I am done
 				ForTesting(false);
 				TurnOn(p.one, false);

@@ -34,7 +34,7 @@ namespace vision
 					CoUninitialize();
 				}
 			}
-		} com;  // before the pieces: released after them
+		} comStarted;  // before the pieces: released after them
 		if (a_q.l <= 0 || a_q.a <= 0 || a_q.bgr.size() != static_cast<std::size_t>(a_q.l) * a_q.a * 3) {
 			return {};
 		}

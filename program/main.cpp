@@ -3,7 +3,7 @@
 //                    Without arguments, the one of the service. If it is already open, it only changes section.
 //   /run <pid of the game>  starts the voice, waits for the lines from the game, calls the model and returns the speech
 //   Both accept /data <folder>: memory, voices and settings.ini. /run also accepts /logs <folder> and /characters <folder of the profiles>.
-// The key only exists in the Windows vault and in the header sent to the address of the model. It never goes to a log.
+// The key only exists in the Windows safe and in the header sent to the address of the model. It never goes to a log.
 #define NOMINMAX
 #include <winsock2.h>
 #include <Windows.h>
@@ -182,7 +182,7 @@ namespace
 		static std::once_flag single;
 		std::call_once(single, [&] {
 			const double min = static_cast<double>(GetTickCount64() - g_startOf) / 60000.0;
-			Log("%s; %.1f min, %d falas, %d letras de voz", a_reason, min, g_account.speeches.load(), g_account.voiceLetters.load());
+			Log("%s; %.1f min, %d lines, %d letters of voice", a_reason, min, g_account.speeches.load(), g_account.voiceLetters.load());
 			NoteCost({}, "session_end", NO_REQUEST);
 			if (!g_account.speeches) {
 				return;
@@ -295,7 +295,7 @@ namespace
 			const bool shared = where.port == (where.https ? 443 : 80);
 			return (where.https ? "https://" : "http://") + U8(where.host) + (shared ? "" : ":" + std::to_string(where.port));
 		}
-		std::wstring Vault() const { return IniValue(L"Key", L"entry", L"AICompanionFramework") + L":" + where.host; }  // the name of the key in the Credential Manager
+		std::wstring Safe() const { return IniValue(L"Key", L"entry", L"AICompanionFramework") + L":" + where.host; }  // the name of the key in the Credential Manager
 	};
 
 	bool UsesAccount() { return IniValue(L"Model", L"kind", L"") == L"account"; }
@@ -332,7 +332,7 @@ namespace
 	{
 		PCREDENTIALW c = nullptr;
 		std::wstring k;
-		if (CredReadW(a_m.Vault().c_str(), CRED_TYPE_GENERIC, 0, &c)) {
+		if (CredReadW(a_m.Safe().c_str(), CRED_TYPE_GENERIC, 0, &c)) {
 			k.assign(reinterpret_cast<const wchar_t*>(c->CredentialBlob), c->CredentialBlobSize / sizeof(wchar_t));
 			SecureZeroMemory(c->CredentialBlob, c->CredentialBlobSize);
 			CredFree(c);
@@ -343,7 +343,7 @@ namespace
 	bool StoreKey(const Model& a_m, std::wstring& a_k)
 	{
 		CREDENTIALW c{};
-		const auto target = a_m.Vault();
+		const auto target = a_m.Safe();
 		c.Type = CRED_TYPE_GENERIC;
 		c.TargetName = const_cast<wchar_t*>(target.c_str());
 		c.UserName = const_cast<wchar_t*>(L"api-key");
@@ -364,7 +364,7 @@ namespace
 			CloseHandle(h);
 		}
 	};
-	fs::path PlanVault() { return g_personal / "chatgpt.bin"; }
+	fs::path PlanSafe() { return g_personal / "chatgpt.bin"; }
 	std::string Emitter()  // another address only on this PC, for the tests
 	{
 		const auto u = IniValue(L"ChatGPT", L"auth", L"");
@@ -385,7 +385,7 @@ namespace
 	std::wstring Access(int& a_code)
 	{
 		const OnlyOne one;
-		auto c = chatgpt::Open(PlanVault());
+		auto c = chatgpt::Open(PlanSafe());
 		if (!c.PoweredOn()) {
 			a_code = 401;
 			return {};
@@ -394,19 +394,19 @@ namespace
 		if (c.until - now < 120 || c.until - now > 24 * 3600) {  // the second case: someone changed the clock
 			std::string r;
 			bool can = false;
-			const int k = RequestForm(Emitter() + "/api/accounts/oauth/token", "grant_type=refresh_token&client_id=" + chatgpt::Url(c.cliente) + "&refresh_token=" + chatgpt::Url(c.renew) + "&resource=" + chatgpt::Url(chatgpt::RESOURCE), r);
+			const int k = RequestForm(Emitter() + "/api/accounts/oauth/token", "grant_type=refresh_token&client_id=" + chatgpt::Url(c.clientId) + "&refresh_token=" + chatgpt::Url(c.renew) + "&resource=" + chatgpt::Url(chatgpt::RESOURCE), r);
 			if (k == 200 && chatgpt::ReadExchange(r, now, c, can)) {
-				if (!chatgpt::Store(PlanVault(), c)) {
-					Log("plano do ChatGPT: nao consegui guardar o login renovado");
+				if (!chatgpt::Store(PlanSafe(), c)) {
+					Log("ChatGPT plan: could not save the renewed sign-in");
 				}
 			} else if (k >= 400 && k < 500 && chatgpt::Finished(r)) {
-				Log("plano do ChatGPT: o login acabou (%d)", k);
+				Log("ChatGPT plan: the sign-in has ended (%d)", k);
 				c.ExitNow();
-				chatgpt::Store(PlanVault(), c);
+				chatgpt::Store(PlanSafe(), c);
 				a_code = 401;
 				return {};
 			} else if (c.until <= now) {
-				Log("plano do ChatGPT: nao renovou agora (%d)", k);
+				Log("ChatGPT plan: not renewed this time (%d)", k);
 				a_code = k > 0 ? 503 : 0;
 				return {};
 			}
@@ -416,7 +416,7 @@ namespace
 	}
 
 	// Is there something to present?
-	bool Enabled(const Model& a_m) { return !a_m.NeedsKey() || (a_m.plan ? chatgpt::Open(PlanVault()).PoweredOn() : !ReadKey(a_m).empty()); }
+	bool Enabled(const Model& a_m) { return !a_m.NeedsKey() || (a_m.plan ? chatgpt::Open(PlanSafe()).PoweredOn() : !ReadKey(a_m).empty()); }
 
 	// False = there is no point in sending, and a_code says why.
 	bool Headers(const Model& a_m, std::wstring& a_h, int& a_code)
@@ -469,7 +469,7 @@ namespace
 			if (g_ofPlan.empty()) {
 				return formatOf::kPlanInvalid;
 			}
-			Log("plano do ChatGPT: modelo %s", g_ofPlan.c_str());
+			Log("ChatGPT plan: model %s", g_ofPlan.c_str());
 		}
 		a_m.name = g_ofPlan;
 		return 200;
@@ -541,7 +541,7 @@ namespace
 			if (code == 400 && !ratio && (formatOf::Has(badly, "reasoning") || formatOf::Has(badly, "thinking") || formatOf::Has(badly, "effort") || formatOf::Has(badly, "output_config"))) {
 				auto minus = formatOf::WithoutSettings(a_m.formatOf, a_m.name, a_body);
 				if (!minus.empty()) {
-					Log("modelo: %s nao aceita os ajustes de resposta rapida; vai sem eles", a_m.name.c_str());
+					Log("model: %s does not take the settings for a quick answer; going without them", a_m.name.c_str());
 					std::scoped_lock l(g_withoutSettingsGuard);
 					g_withoutSettings.insert(a_m.name);
 					a_body = std::move(minus);
@@ -725,7 +725,7 @@ namespace
 		static std::map<std::string, std::uint64_t> emptyOnes;  // the recordings may arrive with the game already open: look again from time to time
 		static const Voices NOTHING;
 		std::scoped_lock l(m);
-		const auto de = [&](const std::string& a_p) -> const Voices& {
+		const auto origin = [&](const std::string& a_p) -> const Voices& {
 			if (const auto i = allOf.find(a_p); i != allOf.end()) {
 				return i->second;
 			}
@@ -739,11 +739,11 @@ namespace
 		};
 		// A folder with the name of the game's voice inside their folder is for that body: voices/ana/robot.
 		if (const auto body = U8(IniValue(L"Voice", L"body", L"")); util::ValidId(body)) {
-			if (const auto& v = de(a_whom + "/" + body); !v.list.empty()) {
+			if (const auto& v = origin(a_whom + "/" + body); !v.list.empty()) {
 				return v;
 			}
 		}
-		return de(a_whom);
+		return origin(a_whom);
 	}
 
 	// The whole sentence, at the rate of the model itself. Empty = it did not work.
@@ -752,13 +752,13 @@ namespace
 	util::Wav Synthesize(const std::string& a_t, const Voices& a_v, const std::string& a_occasion, const Voices::Single* a_game = nullptr, const std::function<bool(const util::Wav&)>& a_exitNow = {})
 	{
 		std::string b;
-		Voices::Single com;
+		Voices::Single comStarted;
 		if (a_game) {
 			const auto& calm = a_v.Stop("calm");
-			com = *a_game;
-			com.more = { { calm.wav, calm.spoken } };
+			comStarted = *a_game;
+			comStarted.more = { { calm.wav, calm.spoken } };
 		}
-		const auto& u = a_game ? com : a_v.Stop(a_occasion);
+		const auto& u = a_game ? comStarted : a_v.Stop(a_occasion);
 		auto sample = "\"voice_ref\":" + json::Quotes(u.wav) + ",\"reference_text\":" + json::Quotes(u.spoken);
 		if (g_severalRecordings && !u.more.empty()) {
 			// The main one last: it is the one the model follows most closely.
@@ -779,7 +779,7 @@ namespace
 		const AddressOf e{ L"127.0.0.1", L"/v1/audio/speech", static_cast<INTERNET_PORT>(g_voicePort.load()), false };
 		// Bit by bit, the engine turns the speech into sound in half-second chunks, and the graphics card is never held by a whole sentence.
 		const bool fewAtATime = g_bitByBit;
-		const auto body = "{\"model\":\"voz\",\"input\":" + json::Quotes(a_t) + (fewAtATime ? ",\"response_format\":\"pcm\",\"stream_format\":\"audio\"" : ",\"response_format\":\"wav\"") + ",\"seed\":7," + sample + "}";
+		const auto body = "{\"model\":\"voice\",\"input\":" + json::Quotes(a_t) + (fewAtATime ? ",\"response_format\":\"pcm\",\"stream_format\":\"audio\"" : ",\"response_format\":\"wav\"") + ",\"seed\":7," + sample + "}";
 		// More than 40 s of sound for a single sentence means the voice got lost.
 		constexpr std::size_t CEILING = 40 * 48000 * 2;
 		if (fewAtATime && a_exitNow) {
@@ -819,7 +819,7 @@ namespace
 				levelOf = adjust.LevelOf();
 			}
 			if (goesOn && (k != 200 || b.size() >= ceiling)) {
-				Log("voz: aos poucos, parou antes do fim (codigo %d, %zu bytes)", k, b.size());
+				Log("voice: bit by bit, stopped before the end (code %d, %zu bytes)", k, b.size());
 			}
 			return entire;
 		}
@@ -838,7 +838,7 @@ namespace
 			w = util::ReadWav(b).value_or(util::Wav{});
 		}
 		if (c != 200 || w.samples.empty() || w.SecondsOf() >= 40) {
-			Log("voz: falhou (codigo %d, %zu bytes)", c, b.size());
+			Log("voice: failed (code %d, %zu bytes)", c, b.size());
 			return {};
 		}
 		timbre::Adjust(w.samples, w.rate, a_v.tone.empty() ? timbre::Filter{} : timbre::Build(a_v.tone, w.rate));
@@ -856,9 +856,9 @@ namespace
 		static const auto put = reinterpret_cast<put_t>(reinterpret_cast<void*>(GetProcAddress(gdi, "D3DKMTSetProcessSchedulingPriorityClass")));
 		static const auto read = reinterpret_cast<read_t>(reinterpret_cast<void*>(GetProcAddress(gdi, "D3DKMTGetProcessSchedulingPriorityClass")));
 		static int before = -1;
-		static HANDLE de = nullptr;
+		static HANDLE origin = nullptr;
 		std::scoped_lock l(g_engineGuard);
-		if (std::exchange(de, g_engine) != g_engine) {
+		if (std::exchange(origin, g_engine) != g_engine) {
 			before = -1;  // another process
 		}
 		const auto s = IniValue(L"Voice", L"gpu", L"0");
@@ -871,7 +871,7 @@ namespace
 		if (read) {
 			read(g_engine, &now);
 		}
-		Log("voz: prioridade na placa %d pedida, %d em vigor (codigo %08lX)", wants, now, static_cast<unsigned long>(r));
+		Log("voice: priority on the card %d asked, %d in force (code %08lX)", wants, now, static_cast<unsigned long>(r));
 		if (r == 0) {
 			before = wants;
 		}
@@ -886,7 +886,7 @@ namespace
 		PROCESS_INFORMATION pi{};
 		a_closed = false;
 		if (!CreateProcessW(a_engine.c_str(), a_line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_SUSPENDED | BELOW_NORMAL_PRIORITY_CLASS, nullptr, fs::path(a_engine).parent_path().c_str(), &si, &pi)) {
-			Log("nao consegui abrir o motor (erro %lu)", GetLastError());
+			Log("could not open the engine (error %lu)", GetLastError());
 			return nullptr;
 		}
 		AssignProcessToJobObject(g_group, pi.hProcess);  // dies together with this program
@@ -921,7 +921,7 @@ namespace
 		auto model = VoicePath();
 		std::error_code ec;
 		if (!fs::exists(engine, ec) || !fs::exists(model, ec)) {
-			Log("voz: falta %s; so legenda", !fs::exists(engine, ec) ? "o motor" : "o modelo");
+			Log("voice: %s is missing; subtitles only", !fs::exists(engine, ec) ? "the engine" : "the model");
 			return false;
 		}
 		// Audio8 is the default model; another only if settings.ini says so. It keeps each recording already prepared.
@@ -930,12 +930,12 @@ namespace
 		g_bitByBit = a_bits && g_severalRecordings && IniValue(L"Voice", L"pieces", L"1") != L"0";
 		g_voicePort = FreePort();
 		auto line = L"\"" + engine + L"\" --no-ui --host 127.0.0.1 --port " + std::to_wstring(g_voicePort.load()) + L" --backend " + (OnTheProcessor(L"Voice") ? L"cpu"s : IniValue(L"Voice", L"backend", L"vulkan")) +
-		             (OnTheProcessor(L"Voice") ? L" --threads 6" : L" --threads 4") + L" --model \"" + model + L"\" --model-id voz --task clon --mode " + (g_bitByBit ? L"streaming" : L"offline") + L" --family " + family + (family == L"audio8_tts" ? L" --session-option audio8_tts.reference_cache_slots=32" : L"") +
+		             (OnTheProcessor(L"Voice") ? L" --threads 6" : L" --threads 4") + L" --model \"" + model + L"\" --model-id voice --task clon --mode " + (g_bitByBit ? L"streaming" : L"offline") + L" --family " + family + (family == L"audio8_tts" ? L" --session-option audio8_tts.reference_cache_slots=32" : L"") +
 		             (g_bitByBit ? L" --session-option audio8_tts.incremental_streaming=true" : L"");
 		const auto t = GetTickCount64();
 		bool closed = false;
 		if (const auto p = StartEngine(engine, line, g_voicePort, closed)) {
-			Log("voz: motor ligado em %.1f s, %s%s", static_cast<double>(GetTickCount64() - t) / 1000.0, OnTheProcessor(L"Voice") ? "no processador" : "na placa", g_bitByBit ? ", som aos poucos" : "");
+			Log("voice: engine started in %.1f s, %s%s", static_cast<double>(GetTickCount64() - t) / 1000.0, OnTheProcessor(L"Voice") ? "on the processor" : "on the card", g_bitByBit ? ", sound bit by bit" : "");
 			{
 				std::scoped_lock l(g_engineGuard);
 				g_engine = p;
@@ -944,10 +944,10 @@ namespace
 			return true;
 		}
 		if (g_bitByBit && closed) {
-			Log("voz: o motor nao aceitou som aos poucos; volto para a frase inteira");
+			Log("voice: the engine refused sound bit by bit; back to whole sentences");
 			return StartVoice(false);
 		}
-		Log("voz: o motor fechou ou demorou demais");
+		Log("voice: the engine closed or took too long");
 		return false;
 	}
 
@@ -1034,12 +1034,12 @@ namespace
 		which = wants;
 		g_scribePort = FreePort();
 		auto line = L"\"" + a_e.engine + L"\" --no-ui --host 127.0.0.1 --port " + std::to_wstring(g_scribePort) + L" --backend " + (cpu ? L"cpu"s : IniValue(L"Voice", L"backend", L"vulkan")) +
-		             L" --threads " + std::to_wstring(std::clamp(_wtoi(IniValue(L"Microphone", L"threads", L"4").c_str()), 1, 16)) + L" --model \"" + a_e.model + L"\" --model-id escriba --task asr --mode offline --family " + a_e.family + L" --idle-unload-ms 600000";  // ten minutes without use: gives the memory back
+		             L" --threads " + std::to_wstring(std::clamp(_wtoi(IniValue(L"Microphone", L"threads", L"4").c_str()), 1, 16)) + L" --model \"" + a_e.model + L"\" --model-id scribe --task asr --mode offline --family " + a_e.family + L" --idle-unload-ms 600000";  // ten minutes without use: gives the memory back
 		const auto t = GetTickCount64();
 		bool closed = false;
 		process = StartEngine(a_e.engine, line, g_scribePort, closed);
 		failures += process ? 0 : 1;
-		Log("transcricao: %s %s em %.1f s, %s", U8(fs::path(a_e.model).stem().wstring()).c_str(), process ? "pronta" : "nao ligou", static_cast<double>(GetTickCount64() - t) / 1000.0, cpu ? "no processador" : "na placa");
+		Log("transcription: %s %s in %.1f s, %s", U8(fs::path(a_e.model).stem().wstring()).c_str(), process ? "ready" : "did not start", static_cast<double>(GetTickCount64() - t) / 1000.0, cpu ? "on the processor" : "on the card");
 		return process != nullptr;
 	}
 
@@ -1053,7 +1053,7 @@ namespace
 		w.rate = dictation::RATE;
 		w.samples = a_sound;
 		const auto part = [](const char* a_n) { return "--aicompanion\r\nContent-Disposition: form-data; name=\""s + a_n + "\""; };
-		auto body = part("model") + "\r\n\r\nescriba\r\n";
+		auto body = part("model") + "\r\n\r\nscribe\r\n";
 		if (!a_language.empty() && a_e.family == L"cohere_asr2") {
 			body += part("language") + "\r\n\r\n" + a_language + "\r\n";
 		}
@@ -1070,7 +1070,7 @@ namespace
 		});
 		json::ValueOf v;
 		if (c != 200 || !json::Reader(b).Read(v)) {
-			Log("transcricao: falhou (codigo %d)", c);
+			Log("transcription: failed (code %d)", c);
 			return false;
 		}
 		a_content = memory::SingleLine(v["text"].text);
@@ -1151,7 +1151,7 @@ namespace
 			// Changed place in the menu, or the engine crashed (the card's driver restarted, for example): starts again.
 			const bool dropped = ok && WaitForSingleObject(g_engine, 0) == WAIT_OBJECT_0;
 			if (const auto wants = OnTheProcessor(L"Voice"); wants != where || (dropped && ++falls <= 3)) {
-				Log("voz: %s; ligo de novo", dropped ? "o motor caiu" : "mudou de lugar no menu");
+				Log("voice: %s; starting again", dropped ? "the engine crashed" : "its place changed in the menu");
 				where = wants;
 				g_voice = 0;
 				{
@@ -1165,7 +1165,7 @@ namespace
 				firstOne = true;
 				ok = StartVoice();
 			} else if (dropped) {
-				Log("voz: o motor caiu vezes demais; so legenda");
+				Log("voice: the engine crashed too many times; subtitles only");
 				ok = false;
 				g_voice = 2;
 			}
@@ -1178,7 +1178,7 @@ namespace
 			if (ok && (!n || GetTickCount64() < g_warmUp)) {
 				const auto& v = VoicesOf(whom);
 				if (n == 0 && v.list.empty()) {
-					Log("voz de %s: sem gravacoes; so legenda", whom.c_str());
+					Log("voice of %s: no recordings; subtitles only", whom.c_str());
 					n = 1;
 				} else if (n <= v.list.size() && !v.list.empty()) {
 					// the calm one first, which suits everything; then the others
@@ -1186,7 +1186,7 @@ namespace
 					const auto& o = n ? v.list[n - 1].occasion : v.Stop("").occasion;
 					const bool went = !Synthesize("Hello.", v, o).samples.empty();
 					if (!n) {
-						Log("voz de %s: %s, %zu gravacoes, em %.1f s", whom.c_str(), went ? "pronta" : "nao respondeu", v.list.size(), static_cast<double>(GetTickCount64() - t) / 1000.0);
+						Log("voice of %s: %s, %zu recordings, in %.1f s", whom.c_str(), went ? "ready" : "no answer", v.list.size(), static_cast<double>(GetTickCount64() - t) / 1000.0);
 					}
 					++n;
 				}
@@ -1222,12 +1222,12 @@ namespace
 	const char* WriteDown(const Chosen& a_scribe, const std::vector<std::int16_t>& a_speech, const std::string& a_language, const std::string& a_nameList, std::string& a_content, std::string& a_errorText)
 	{
 		if (TranscribeHere(a_scribe, a_speech, a_language, a_nameList, a_content)) {
-			return "o modelo local";
+			return "the local model";
 		}
 		const auto o = dictation::WriteDown(a_speech, U8(IniValue(L"Model", L"language", L"")));
 		a_content = U8(o.text);
 		a_errorText = o.ok ? "" : "No speech recognition is installed for this language.";
-		return "o Windows";
+		return "Windows";
 	}
 	// The microphone the player left open. Each sentence is written down on this PC; without the name of someone they can call, it is forgotten here.
 	// The first line of a_nameList says who; empty = every sentence counts.
@@ -1259,7 +1259,7 @@ namespace
 				ComeBack(channel::kDictation, a_id, text);  // empty = it was nothing: the game just clears the notice
 			}
 		});
-		Log("microfone aberto: %s", whom.empty() ? "ouve tudo" : "espera o nome");
+		Log("microphone open: %s", whom.empty() ? "hears everything" : "waits for a name");
 		const auto proof = TestRecording();
 		dictation::Vigil vigil(ListenSettings());
 		int before = 0;
@@ -1279,7 +1279,7 @@ namespace
 		});
 		sentences.Put({});
 		writeDown.join();
-		Log("microfone fechado: %d frases, %d valeram", iHeard, counted);
+		Log("microphone closed: %d sentences, %d counted", iHeard, counted);
 		if (!has) {
 			ComeBack(channel::kDictation, a_id, {}, "No microphone found.");
 		}
@@ -1362,7 +1362,7 @@ namespace
 			if (warm.joinable()) {
 				warm.join();
 			}
-			Log("microfone: %.1f s, volume %d, %zu letras em %.2f s por %s%s%s", static_cast<double>(sound.size()) / dictation::RATE, peak, text.size(), static_cast<double>(GetTickCount64() - t) / 1000.0, whom, errorText.empty() ? "" : "; ", errorText.c_str());
+			Log("microphone: %.1f s, volume %d, %zu letters in %.2f s by %s%s%s", static_cast<double>(sound.size()) / dictation::RATE, peak, text.size(), static_cast<double>(GetTickCount64() - t) / 1000.0, whom, errorText.empty() ? "" : "; ", errorText.c_str());
 			if (valid == a_id) {
 				ComeBack(channel::kDictation, a_id, text, errorText);
 			}
@@ -1409,9 +1409,9 @@ namespace
 				q.extra = w.samples.empty() ? std::string{} : util::MakeWav(w);
 				g_account.voiceLetters += static_cast<int>(q.text.size());
 				g_account.voiceMs += static_cast<int>(w.SecondsOf() * 1000);
-				Log("voz (%s): %zu letras, %.1f s de fala em %.2f s", game.wav.empty() ? o.c_str() : "a do jogo", q.text.size(), static_cast<double>(w.SecondsOf()), static_cast<double>(GetTickCount64() - t) / 1000.0);
+				Log("voice (%s): %zu letters, %.1f s of speech in %.2f s", game.wav.empty() ? o.c_str() : "the game's own", q.text.size(), static_cast<double>(w.SecondsOf()), static_cast<double>(GetTickCount64() - t) / 1000.0);
 				if (firstOf > 0) {
-					Log("voz: primeiro pedaco em %.2f s%s", firstOf, q.id == g_turn ? "" : "; o jogador ja disse outra coisa");
+					Log("voice: first chunk in %.2f s%s", firstOf, q.id == g_turn ? "" : "; the player already said something else");
 					if (q.id == g_turn) {
 						ComeBack(channel::kChunk, q.id, {}, {});
 					}
@@ -1709,7 +1709,7 @@ namespace
 	// The context the service accepts, in tokens (8 thousand by default), and how many exchanges fit in it.
 	// Letters per token, corrected by what the service counts in each answer, with 10% of slack (measured in English it was 3.3 to 4.1).
 	std::atomic<double> g_lettersPerToken{ 3.0 };
-	int RequestedContext() { return UsesAccount() ? account::CONTEXTO : std::clamp(_wtoi(IniValue(L"Model", L"context", L"8000").c_str()), 4000, 128000); }
+	int RequestedContext() { return UsesAccount() ? account::CONTEXT_TOKENS : std::clamp(_wtoi(IniValue(L"Model", L"context", L"8000").c_str()), 4000, 128000); }
 	// A local model is opened with a context chosen in its own program (Ollama uses 4 thousand on many cards), and what goes over it is
 	// cut without warning, starting with the rules. So the smaller of the two counts.
 	std::mutex g_contextGuard;
@@ -1723,8 +1723,8 @@ namespace
 	void CheckContext(const Model& a_m)
 	{
 		std::scoped_lock l(g_contextGuard);
-		const auto de = U8(a_m.url) + " " + a_m.name;
-		if (std::exchange(g_contextFrom, de) != de) {
+		const auto origin = U8(a_m.url) + " " + a_m.name;
+		if (std::exchange(g_contextFrom, origin) != origin) {
 			g_localContext = 0;
 		}
 		if (!a_m.right || a_m.account || !a_m.where.Local()) {
@@ -1740,7 +1740,7 @@ namespace
 			});
 			if (const int n = c == 200 ? contextOf::Read(b, a_m.name) : 0) {
 				if (g_localContext.exchange(n) != n) {
-					Log("modelo local: aberto com contexto %d; no menu, %d", n, RequestedContext());
+					Log("local model: opened with context %d; in the menu, %d", n, RequestedContext());
 				}
 				return;
 			}
@@ -1788,7 +1788,7 @@ namespace
 				c.items = memory::Read(LoadFile(p));
 				c.fromFile = true;
 				c.changed = t;
-				Log("memoria de %s: %zu itens no arquivo, no ponto %u", a_m.whom.c_str(), c.items.size(), c.lastOf);
+				Log("memory of %s: %zu items in the file, at point %u", a_m.whom.c_str(), c.items.size(), c.lastOf);
 			}
 		}
 		return c;
@@ -1813,7 +1813,7 @@ namespace
 		f << (fresh ? memory::HEADER : "") << memory::WriteDown(a_i);
 		f.close();
 		if (f.fail()) {
-			Log("memoria: nao consegui gravar");
+			Log("memory: could not write");
 			return;
 		}
 		if (same) {  // otherwise the person changed it meanwhile: the next line reads it again
@@ -1869,7 +1869,7 @@ namespace
 			i.moments = s.moments;
 			Append(c, a_whom, std::move(i));
 		}
-		Log("memoria de %s: resumo %s (codigo %d), %zu fatos, %zu momentos, em %.1f s", a_whom.c_str(), ok ? "guardado" : "nao serviu", code, s.facts.size(), s.moments.size(), static_cast<double>(GetTickCount64() - t) / 1000.0);
+		Log("memory of %s: summary %s (code %d), %zu facts, %zu moments, in %.1f s", a_whom.c_str(), ok ? "kept" : "no good", code, s.facts.size(), s.moments.size(), static_cast<double>(GetTickCount64() - t) / 1000.0);
 	}
 
 	// What goes in place of the player's line when nobody talked to them. The RULES explain what a [Moment] is.
@@ -1907,7 +1907,7 @@ namespace
 		const auto& situation = moment.situation;
 		auto m = ReadModel();
 		const auto giveUp = [&] {
-			Log("comentario: nao vai sair");
+			Log("remark: not coming");
 			ComeBack(channel::kFailed, a_q.id, {});
 		};
 		if (remark && (!m.right || !Enabled(m) || (m.account && GetTickCount64() < g_noQuotaUntil))) {
@@ -2127,7 +2127,7 @@ namespace
 				continue;
 			}
 			if (silent) {
-				Log("modelo: %d s sem nenhuma palavra; desisto desta linha", MODEL_WAIT / 1000);
+				Log("model: %d s without a word; giving up on this line", MODEL_WAIT / 1000);
 				code = 429;  // busy: the right notice, and without trying again
 			}
 			NoteRequest(requested, kind, m, turn + 1, a_q.id != g_turn ? "cancelled" : silent ? "timeout" : code != 200 ? "failed" : spoken.empty() ? "empty" : "ok", code, usage);
@@ -2144,8 +2144,8 @@ namespace
 				auto seen = Look(a_q.id, target);
 				const auto waiting = GetTickCount64() - t;
 				const auto jpg = vision::Jpg(seen, 0.45F);
-				if (std::error_code e; !jpg.empty() && fs::is_directory(g_personal / "vista", e)) {  // only for who created that folder by hand, to check the camera
-					std::ofstream(g_personal / "vista" / (std::to_string(time(nullptr)) + "-" + target + ".jpg"), std::ios::binary) << jpg;
+				if (std::error_code e; !jpg.empty() && fs::is_directory(g_personal / "view", e)) {  // only for who created that folder by hand, to check the camera
+					std::ofstream(g_personal / "view" / (std::to_string(time(nullptr)) + "-" + target + ".jpg"), std::ios::binary) << jpg;
 				}
 				looked = jpg.empty() ? 2 : 1;
 				seenTarget = target;
@@ -2160,7 +2160,7 @@ namespace
 					body = assemble(asked + "{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":" + json::Quotes(remarkNote) + "},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/jpeg;base64," + vision::Base64(jpg) + "\"}}]}", lastOne.size() + 700, IMAGE_TOKENS);
 					sends = fields("picture", account::View(target, vision::Base64(jpg)));
 				}
-				Log("vista: %s, %dx%d, %zu KB, %.2f s de espera", target.c_str(), seen.l, seen.a, jpg.size() / 1024, static_cast<double>(waiting) / 1000.0);
+				Log("view: %s, %dx%d, %zu KB, %.2f s of waiting", target.c_str(), seen.l, seen.a, jpg.size() / 1024, static_cast<double>(waiting) / 1000.0);
 				spoken.clear();
 				store = "<see:" + target + ">" + (store.empty() ? store : " " + store);  // so they remember having looked before answering
 				g_account.input += std::exchange(input, 0);
@@ -2172,7 +2172,7 @@ namespace
 				continue;
 			}
 			if (looked == 1 && (m.account ? code == 422 : code >= 400 && code < formatOf::kPlanLimit && code != 401 && code != 402 && code != 429)) {
-				Log("visao: este modelo nao aceitou a imagem (codigo %d)", code);
+				Log("vision: this model refused the image (code %d)", code);
 				looked = 2;
 				body = assemble(msg("user", lastOne) + "," + msg("assistant", memory::SingleLine(store)) + "," + msg("user", NOT_SEEN), lastOne.size() + 300, 0);
 				sends = fields("picture", account::View(seenTarget, ""));
@@ -2205,7 +2205,7 @@ namespace
 		}
 		g_account.output += output;
 		// Neither the question nor the answer goes to the log.
-		Log("modelo: codigo %d, primeira palavra em %.2f s, total %.2f s, entrada %d (%d repetida), saida %d, linha %d da partida%s", code, firstOf, static_cast<double>(GetTickCount64() - now) / 1000.0, input, repeated, output, inThis, looked == 1 ? ", com imagem" : "");
+		Log("model: code %d, first word in %.2f s, total %.2f s, input %d (%d repeated), output %d, line %d of the session%s", code, firstOf, static_cast<double>(GetTickCount64() - now) / 1000.0, input, repeated, output, inThis, looked == 1 ? ", with an image" : "");
 		if (m.account && code == 402) {
 			g_noQuotaUntil = GetTickCount64() + 30 * 60 * 1000;
 		} else if (m.account && code == 200) {
@@ -2282,11 +2282,11 @@ namespace
 			Prepare(whom, false);
 		}
 		if (!spoken.empty() && (!HasVoice(whom) || g_voice != 1)) {
-			Log("comentario: a voz ainda nao esta pronta; fica a do jogo");
+			Log("remark: the voice is not ready yet; the game's own stays");
 			return ComeBack(channel::kFailed, a_q.id, {});
 		}
 		if (!sound.empty()) {
-			Log("comentario: gravacao do jogo %s", StoreFromGame(a_q.id, sound, spoken) ? "vai como entonacao" : "nao serviu; vai a do tom escolhido");
+			Log("remark: the game's recording %s", StoreFromGame(a_q.id, sound, spoken) ? "goes as intonation" : "is no good; the one of the chosen tone goes");
 		}
 		g_lines.Put(std::move(a_q));
 	}
@@ -2311,7 +2311,7 @@ namespace
 			return false;
 		}
 		const bool serve = q.kind == channel::kHello && q.id == channel::VERSION;
-		Log("ligacao %u; do outro lado: %s, %s %u", channel::VERSION, memory::SingleLine(q.text, 80).c_str(), q.kind == channel::kHello ? "ligacao" : "sem apresentacao, mensagem", q.kind == channel::kHello ? q.id : q.kind);
+		Log("link %u; on the other side: %s, %s %u", channel::VERSION, memory::SingleLine(q.text, 80).c_str(), q.kind == channel::kHello ? "link" : "no introduction, message", q.kind == channel::kHello ? q.id : q.kind);
 		ComeBack(channel::kHello, channel::VERSION, "AI Companion Framework", serve ? "" : "The game and the AI Companion Framework are from different versions. Update both.");
 		if (!serve) {
 			FlushFileBuffers(g_comeBack);  // waits for the game to read before closing
@@ -2351,7 +2351,7 @@ namespace
 		g_playSession = Now(Requested{}.local, "%04d%02d%02d-%02d%02d%02d");
 		const auto game = OpenProcess(SYNCHRONIZE, FALSE, a_pid);
 		if (!game) {
-			Log("o jogo %lu nao existe", a_pid);
+			Log("the game %lu does not exist", a_pid);
 			return 2;
 		}
 		const auto pipe = [&](bool a_outbound) {
@@ -2361,16 +2361,16 @@ namespace
 		const auto outbound = pipe(true);
 		g_comeBack = pipe(false);
 		if (outbound == INVALID_HANDLE_VALUE || g_comeBack == INVALID_HANDLE_VALUE) {
-			Log("ja existe um programa ligado a este jogo");
+			Log("there is already a program linked to this game");
 			return 3;
 		}
 		std::thread([game] {
 			WaitForSingleObject(game, INFINITE);
-			CloseIt("o jogo fechou");
+			CloseIt("the game closed");
 		}).detach();
 		MakeGroup();
 		const auto m = ReadModel();
-		Log("ligado ao jogo %lu; modelo %s em %s; chave %s", a_pid, m.name.c_str(), U8(m.where.host).c_str(), !m.NeedsKey() ? "nao precisa" : Enabled(m) ? "guardada" : "falta");
+		Log("linked to the game %lu; model %s at %s; key %s", a_pid, m.name.c_str(), U8(m.where.host).c_str(), !m.NeedsKey() ? "not needed" : Enabled(m) ? "stored" : "missing");
 		{
 			std::error_code ec;
 			for (const auto& d : fs::directory_iterator(GameFolder(), ec)) {  // what was left from the previous session
@@ -2444,7 +2444,7 @@ namespace
 				g_lines.Put(q);
 			}
 		}
-		CloseIt("o jogo se desligou");
+		CloseIt("the game disconnected");
 		return 0;
 	}
 

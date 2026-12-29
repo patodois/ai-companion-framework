@@ -8,10 +8,10 @@
 	enum SectionOf { kKey, kPlan, kAccount, kMicrophone, kSections };
 	constexpr const wchar_t* NAMES[kSections]{ L"API key", L"ChatGPT plan", L"Account", L"Microphone" };
 	// The buttons of each section carry its number in the hundreds. MENU + section = those on the left.
-	constexpr int UM = 1, TWO = 2, THREE = 3, UNDERSTOOD = 4, FIELD = 10, MENU = 900;
+	constexpr int ONE = 1, TWO = 2, THREE = 3, UNDERSTOOD = 4, FIELD = 10, MENU = 900;
 	constexpr UINT WM_TESTED = WM_APP + 1, WM_NEWS = WM_APP + 2, WM_MIC_LEVEL = WM_APP + 3, WM_HEARD = WM_APP + 4;
 	constexpr ULONG_PTR REQUEST = 0x43414946;
-	COLORREF BACKGROUND = RGB(30, 32, 36), SIDE = RGB(22, 24, 27), BOX = RGB(44, 47, 53), EDGE = RGB(74, 79, 88), TEXTS = RGB(236, 238, 240), WEAK = RGB(172, 178, 186), COR = RGB(92, 184, 176), IN_TONE = RGB(12, 30, 29), DIM = RGB(118, 124, 133);
+	COLORREF BACKGROUND = RGB(30, 32, 36), SIDE = RGB(22, 24, 27), BOX = RGB(44, 47, 53), EDGE = RGB(74, 79, 88), TEXTS = RGB(236, 238, 240), WEAK = RGB(172, 178, 186), ACCENT = RGB(92, 184, 176), IN_TONE = RGB(12, 30, 29), DIM = RGB(118, 124, 133);
 	bool g_terminal = false;  // Window.look: a terminal screen, in a single color, with the sections on top
 
 	struct Part
@@ -34,10 +34,10 @@
 		g_terminal = IniValue(L"Window", L"look", L"") == L"terminal";
 		int r = 0, g = 0, b = 0;
 		const bool has = swscanf_s(IniValue(L"Window", L"color", L"").c_str(), L"%d,%d,%d", &r, &g, &b) == 3;
-		r = std::clamp(has ? r : g_terminal ? 210 : GetRValue(COR), 0, 255);
-		g = std::clamp(has ? g : g_terminal ? 220 : GetGValue(COR), 0, 255);
-		b = std::clamp(has ? b : g_terminal ? 210 : GetBValue(COR), 0, 255);
-		COR = RGB(r, g, b);
+		r = std::clamp(has ? r : g_terminal ? 210 : GetRValue(ACCENT), 0, 255);
+		g = std::clamp(has ? g : g_terminal ? 220 : GetGValue(ACCENT), 0, 255);
+		b = std::clamp(has ? b : g_terminal ? 210 : GetBValue(ACCENT), 0, 255);
+		ACCENT = RGB(r, g, b);
 		if (g_terminal) {
 			const auto part = [&](int a_p) { return RGB(r * a_p / 100, g * a_p / 100, b * a_p / 100); };
 			BACKGROUND = part(5);
@@ -399,10 +399,10 @@
 		WSADATA d;
 		ListenTo e;
 		chatgpt::Attempt v;
-		auto c = chatgpt::Open(PlanVault());
+		auto c = chatgpt::Open(PlanSafe());
 		if (c.pc.empty()) {  // saved before the first sign-in, so it is always the same
 			c.pc = chatgpt::NewPc();
-			if (c.pc.empty() || !chatgpt::Store(PlanVault(), c)) {
+			if (c.pc.empty() || !chatgpt::Store(PlanSafe(), c)) {
 				return say(kErrorText, L"Windows could not save the connection.");
 			}
 		}
@@ -435,26 +435,26 @@
 		if (!chatgpt::FromSearch(search, "error").empty()) {
 			return say(kErrorText, L"You did not allow it, so nothing was connected.");
 		}
-		const auto cliente = chatgpt::FromSearch(search, "client_id");
+		const auto clientId = chatgpt::FromSearch(search, "client_id");
 		const auto code = chatgpt::FromSearch(search, "code");
-		const bool other = !c.cliente.empty() && !cliente.empty() && cliente != c.cliente;
-		if (code.empty() || other || cliente == chatgpt::FRESH || (cliente.empty() && c.cliente.empty())) {
+		const bool other = !c.clientId.empty() && !clientId.empty() && clientId != c.clientId;
+		if (code.empty() || other || clientId == chatgpt::FRESH || (clientId.empty() && c.clientId.empty())) {
 			return say(kErrorText, L"The answer of the OpenAI page was not complete. Try again.");
 		}
 		auto fresh = c;
 		fresh.ExitNow();
-		fresh.cliente = cliente.empty() ? c.cliente : cliente;
+		fresh.clientId = clientId.empty() ? c.clientId : clientId;
 		std::string r, keys;
 		bool can = false;
 		const auto now = static_cast<long long>(time(nullptr));
-		int k = RequestForm(emitter + "/api/accounts/oauth/token", "grant_type=authorization_code&client_id=" + chatgpt::Url(fresh.cliente) + "&code=" + chatgpt::Url(code) + "&code_verifier=" + v.proof + "&redirect_uri=" + chatgpt::Url(v.comeBack) + "&resource=" + chatgpt::Url(chatgpt::RESOURCE), r);
+		int k = RequestForm(emitter + "/api/accounts/oauth/token", "grant_type=authorization_code&client_id=" + chatgpt::Url(fresh.clientId) + "&code=" + chatgpt::Url(code) + "&code_verifier=" + v.proof + "&redirect_uri=" + chatgpt::Url(v.comeBack) + "&resource=" + chatgpt::Url(chatgpt::RESOURCE), r);
 		const bool exchanged = k == 200 && chatgpt::ReadExchange(r, now, fresh, can) && !fresh.renew.empty();
 		SecureZeroMemory(r.data(), r.size());
 		if (!exchanged) {
 			return say(kErrorText, k == 0 || k == -1 ? L"Could not reach OpenAI. Check your connection." : L"OpenAI did not finish the login. Try again.");
 		}
 		k = RequestForm(emitter + "/.well-known/jwks.json", {}, keys);
-		const auto whom = chatgpt::Check(fresh.id, keys, emitter, fresh.cliente, v.only, now);
+		const auto whom = chatgpt::Check(fresh.id, keys, emitter, fresh.clientId, v.only, now);
 		if (whom.empty()) {
 			return say(kErrorText, L"The login could not be checked, so nothing was connected. Try again.");
 		}
@@ -462,7 +462,7 @@
 		if (!c.whom.empty() && c.whom != whom) {  // another account asks for another registration
 			chatgpt::Account cleaned;
 			cleaned.pc = c.pc;
-			chatgpt::Store(PlanVault(), cleaned);
+			chatgpt::Store(PlanSafe(), cleaned);
 			return say(kErrorText, L"That is a different ChatGPT account. Press Continue with ChatGPT once more to use it.");
 		}
 		const bool firstOne = c.whom.empty();
@@ -471,7 +471,7 @@
 			fresh.ExitNow();
 			fresh.whom.clear();  // the first real sign-in is still to come
 		}
-		if (!chatgpt::Store(PlanVault(), fresh)) {
+		if (!chatgpt::Store(PlanSafe(), fresh)) {
 			return say(kErrorText, L"Windows could not save the connection.");
 		}
 		if (!can) {
@@ -487,18 +487,18 @@
 	void DisconnectPlan(HWND a_w, int a_isThere)
 	{
 		const OnlyOne one;
-		auto c = chatgpt::Open(PlanVault());
+		auto c = chatgpt::Open(PlanSafe());
 		int k = 200;
 		for (int i = 0; i < 3 && c.PoweredOn(); ++i) {
 			std::string r;
-			k = RequestForm(Emitter() + "/api/accounts/oauth/revoke", "token=" + chatgpt::Url(c.renew) + "&token_type_hint=refresh_token&client_id=" + chatgpt::Url(c.cliente), r);
+			k = RequestForm(Emitter() + "/api/accounts/oauth/revoke", "token=" + chatgpt::Url(c.renew) + "&token_type_hint=refresh_token&client_id=" + chatgpt::Url(c.clientId), r);
 			if (k == 200 || (k >= 400 && k < 500)) {
 				break;
 			}
 			Sleep(500U << i);
 		}
 		c.ExitNow();
-		chatgpt::Store(PlanVault(), c);
+		chatgpt::Store(PlanSafe(), c);
 		const auto n = new News{ kPlan, a_isThere, {}, k == 200 ? L"Disconnected." : L"Disconnected on this PC, but OpenAI did not confirm it. To be sure, disconnect this app in your ChatGPT settings." };
 		if (!PostMessageW(a_w, WM_NEWS, kPoweredOn, reinterpret_cast<LPARAM>(n))) {
 			delete n;
@@ -593,16 +593,16 @@
 			return;
 		}
 		if (a_s == kKey) {
-			if (a_n == UM) {
+			if (a_n == ONE) {
 				SaveKey();
 			} else if (a_n == TWO) {
 				TryKey(a_w);
 			} else {
-				CredDeleteW(ReadModel().Vault().c_str(), CRED_TYPE_GENERIC, 0);
+				CredDeleteW(ReadModel().Safe().c_str(), CRED_TYPE_GENERIC, 0);
 				KeyNow(L"Key removed from this PC.");
 			}
 		} else if (a_s == kPlan) {
-			if (a_n == UM) {
+			if (a_n == ONE) {
 				PlanScreen(L"Opening your browser...");
 				std::thread(ConnectPlan, a_w, ++g_attempt[kPlan]).detach();
 			} else if (a_n == THREE) {
@@ -618,11 +618,11 @@
 			const int isThere = ++g_attempt[kAccount];
 			g_page.clear();
 			WriteDown(g_part[kAccount].code, L"");
-			if (a_n == UM) {
+			if (a_n == ONE) {
 				AccountNow(L"Asking for a code...");
 				std::thread(ConnectAccount, a_w, isThere).detach();
 			} else {
-				CredDeleteW(OfAccount().Vault().c_str(), CRED_TYPE_GENERIC, 0);
+				CredDeleteW(OfAccount().Safe().c_str(), CRED_TYPE_GENERIC, 0);
 				AccountNow(L"Disconnected on this PC. To cancel it on your account too, open " + OfAccount().where.host + L"/games.");
 			}
 		}
@@ -666,12 +666,12 @@
 				DeleteObject(c);
 			}
 		} else {
-			const auto b = CreateSolidBrush(a_strong ? (background ? TEXTS : COR) : background ? EDGE : BOX);
+			const auto b = CreateSolidBrush(a_strong ? (background ? TEXTS : ACCENT) : background ? EDGE : BOX);
 			if (!dim) {
 				FillRect(dc, &r, b);
 			}
 			DeleteObject(b);
-			Frame(dc, r, dim ? DIM : a_strong ? COR : EDGE);
+			Frame(dc, r, dim ? DIM : a_strong ? ACCENT : EDGE);
 			if (focus) {
 				RECT m = r;
 				InflateRect(&m, -P(3), -P(3));
@@ -687,12 +687,12 @@
 	{
 		const int id = static_cast<int>(a_d.CtlID);
 		const bool menu = id >= MENU, here = menu && id - MENU == g_sectionOf, dim = a_d.itemState & ODS_DISABLED, background = a_d.itemState & ODS_SELECTED;
-		const bool strong = !menu && (id % 100 == UM || id % 100 == UNDERSTOOD) && !dim;
+		const bool strong = !menu && (id % 100 == ONE || id % 100 == UNDERSTOOD) && !dim;
 		auto r = a_d.rcItem;
 		if (a_d.CtlType == ODT_COMBOBOX) {  // a name of the open list
 			if (a_d.itemID != static_cast<UINT>(-1)) {
 				const bool thisOne = a_d.itemState & ODS_SELECTED;
-				const auto b = CreateSolidBrush(thisOne ? COR : BOX);
+				const auto b = CreateSolidBrush(thisOne ? ACCENT : BOX);
 				FillRect(a_d.hDC, &r, b);
 				DeleteObject(b);
 				std::wstring t(static_cast<std::size_t>(SendMessageW(a_d.hwndItem, CB_GETLBTEXTLEN, a_d.itemID, 0)) + 1, L'\0');
@@ -708,7 +708,7 @@
 			return PaintTerminal(a_d, menu, here, strong);
 		}
 		FillRect(a_d.hDC, &r, menu ? g_brushSide : g_background);
-		const auto colorOf = menu ? (here ? BOX : SIDE) : strong ? COR : background ? EDGE : BOX;
+		const auto colorOf = menu ? (here ? BOX : SIDE) : strong ? ACCENT : background ? EDGE : BOX;
 		const auto b = CreateSolidBrush(colorOf);
 		const bool focus = (a_d.itemState & ODS_FOCUS) && !(a_d.itemState & ODS_NOFOCUSRECT);
 		const auto c = CreatePen(PS_SOLID, focus ? P(2) : 1, focus ? TEXTS : menu || strong ? colorOf : dim ? BOX : EDGE);
@@ -716,7 +716,7 @@
 		RoundRect(a_d.hDC, r.left + (focus ? 1 : 0), r.top + (focus ? 1 : 0), r.right, r.bottom, P(8), P(8));
 		if (here) {
 			RECT t{ r.left + P(4), r.top + P(9), r.left + P(7), r.bottom - P(9) };
-			const auto x = CreateSolidBrush(COR);
+			const auto x = CreateSolidBrush(ACCENT);
 			FillRect(a_d.hDC, &t, x);
 			DeleteObject(x);
 		}
@@ -758,7 +758,7 @@
 						}
 					}
 					const auto channel = [&](int a_it, int a_b) { return static_cast<std::uint32_t>((a_it * (inside - period) + a_b * period) / 16); };
-					p[y * a_l + x] = inside ? (static_cast<std::uint32_t>(inside * 255 / 16) << 24) | (channel(GetRValue(COR), 22) << 16) | (channel(GetGValue(COR), 24) << 8) | channel(GetBValue(COR), 27) : 0;
+					p[y * a_l + x] = inside ? (static_cast<std::uint32_t>(inside * 255 / 16) << 24) | (channel(GetRValue(ACCENT), 22) << 16) | (channel(GetGValue(ACCENT), 24) << 8) | channel(GetBValue(ACCENT), 27) : 0;
 				}
 			}
 			ICONINFO i{ TRUE, 0, 0, mask, colorOf };
@@ -1037,7 +1037,7 @@
 			}
 			a_y += Y;
 			p.explain = make(p.everyone, L"STATIC", a_explain, SS_NOPREFIX, X, 58 + Y, L, a_s == kMicrophone ? 24 : a_s == kAccount ? 56 : 62, 0, g_font);
-			p.one = make(p.everyone, L"BUTTON", a_one, BUTTON, X, a_y, a_l, 36, n + UM, g_font);
+			p.one = make(p.everyone, L"BUTTON", a_one, BUTTON, X, a_y, a_l, 36, n + ONE, g_font);
 			p.two = make(p.everyone, L"BUTTON", a_two, BUTTON, X + a_l + 10, a_y, 130, 36, n + TWO, g_font);
 			p.three = make(p.everyone, L"BUTTON", a_three, BUTTON, X + a_l + 150, a_y, 130, 36, n + THREE, g_font);
 			p.stateOf = make(p.everyone, L"STATIC", L"", SS_NOPREFIX, X, a_y + 52, L, a_s == kMicrophone ? 54 : 62, 0, g_font);
@@ -1058,7 +1058,7 @@
 		SetWindowTheme(g_barLevel, L"", L"");
 		SetWindowLongPtrW(g_barLevel, GWL_EXSTYLE, 0);
 		SendMessageW(g_barLevel, PBM_SETRANGE32, 0, 100);
-		SendMessageW(g_barLevel, PBM_SETBARCOLOR, 0, COR);
+		SendMessageW(g_barLevel, PBM_SETBARCOLOR, 0, ACCENT);
 		SendMessageW(g_barLevel, PBM_SETBKCOLOR, 0, BOX);
 		sectionOf(kMicrophone, L"Your voice stays in this PC and is never saved to a file.", 164, L"Test", L"Play it back", L"Windows sound", 130);
 		g_iHeard = make(mic.everyone, L"STATIC", L"", SS_NOPREFIX, X, 272 + Y, L, g_terminal ? 98 : 110, 0, g_font);

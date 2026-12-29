@@ -16,7 +16,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <algorithm>
-#define OK(x) do { if (!(x)) { std::printf("FALHOU linha %d: %s\n", __LINE__, #x); std::exit(1); } } while (0)
+#define OK(x) do { if (!(x)) { std::printf("FAILED line %d: %s\n", __LINE__, #x); std::exit(1); } } while (0)
 static std::vector<std::string> Everything(const std::string& t, std::size_t step)
 {
 	Sentences f; std::vector<std::string> r;
@@ -85,7 +85,7 @@ int main()
 			};
 			dictation::ListenTo e{ 1.5F, 6, 30, 5 };
 			auto x = proof(1, 3, 5, 3000, 40, e);
-			std::printf("silencio: %.2f s, sobra %.2f s\n", x.first, x.second);
+			std::printf("silence: %.2f s, left over %.2f s\n", x.first, x.second);
 			OK(std::abs(x.first - 1.5F) < 0.1F && x.second > 3 && x.second < 4.6F);  // stops 1.5 s after the last word
 			x = proof(1, 3, 5, 3000, 40, e, 1.0F);
 			OK(std::abs(x.first - 1.5F) < 0.1F);  // a pause shorter than the silence asked for does not cut
@@ -107,7 +107,7 @@ int main()
 	json::ValueOf v;
 	const std::string j1 = R"({"choices":[{"delta":{"content":"Ol\u00e1 \ud83d\ude00 \"sir\"\n"}}],"n":-1.5e2,"x":null,"b":true})";
 	OK(json::Reader(j1).Read(v));
-	OK(v["choices"][0]["delta"]["content"].text == "Ol\xC3\xA1 \xF0\x9F\x98\x80 \"sir\"\n" && v["n"].number == -150 && v["b"].number == 1 && v["nada"][3]["x"].text.empty());
+	OK(v["choices"][0]["delta"]["content"].text == "Ol\xC3\xA1 \xF0\x9F\x98\x80 \"sir\"\n" && v["n"].number == -150 && v["b"].number == 1 && v["nothing"][3]["x"].text.empty());
 	for (const auto* r : { "", "{", "{\"a\"", "[1,]", "{\"a\":1}x", "\"\\u12\"", "\"abc" }) { json::ValueOf z; OK(!json::Reader(r).Read(z)); }
 	{ json::ValueOf z; OK(!json::Reader(std::string(5000, '[')).Read(z)); }
 	{ json::ValueOf z; OK(json::Reader(json::Quotes("a\"\\\n\x01 \xC3\xA9")).Read(z) && z.text == "a\"\\\n\x01 \xC3\xA9"); }
@@ -194,10 +194,10 @@ int main()
 		const auto exchange = [](std::uint32_t id, std::uint32_t before, std::string p, std::string c) { Item i; i.id = id; i.before = before; i.when = "Day 3, 10:0" + std::to_string(id % 10) + ", Milford"; i.playerId = p; i.companionId = c; return i; };
 		std::string fileName = HEADER;
 		std::vector<Item> t;
-		for (std::uint32_t i = 1; i <= 10; ++i) { t.push_back(exchange(i, i - 1, "fala " + std::to_string(i), "<voice:calm> resposta " + std::to_string(i))); fileName += WriteDown(t.back()); }
+		for (std::uint32_t i = 1; i <= 10; ++i) { t.push_back(exchange(i, i - 1, "line " + std::to_string(i), "<voice:calm> answer " + std::to_string(i))); fileName += WriteDown(t.back()); }
 		Item n; n.id = 11; n.before = 10; n.until = 6; n.facts = { "The player is Maria." }; n.moments = { "Day 3, Milford: they met." }; t.push_back(n); fileName += WriteDown(n);
 		t.push_back(exchange(12, 11, "nova [9 < 8]", "<do:follow> ok")); fileName += WriteDown(t.back());
-		t.push_back(exchange(13, 4, "outro caminho", "certo")); fileName += WriteDown(t.back());  // loaded an old save and went on from there
+		t.push_back(exchange(13, 4, "another path", "right")); fileName += WriteDown(t.back());  // loaded an old save and went on from there
 		for (const bool crlf : { false, true }) {  // as the mod writes it, and as Notepad returns it
 			std::string a = crlf ? "\xEF\xBB\xBF" : ""; for (const char c : fileName) { if (c == '\n' && crlf) a += '\r'; a += c; }
 			const auto l = Read(a); OK(l.size() == 13 && l[11].playerId == "nova [9 < 8]" && l[11].companionId == "<do:follow> ok" && l[10].until == 6 && l[0].when == "Day 3, 10:01, Milford");
@@ -207,11 +207,11 @@ int main()
 			OK(Until(l, 0).exchanges.empty() && Until({}, 9).exchanges.empty() && NextUp(l, 0) == 14 && NextUp(l, 40) == 41 && NextUp({}, 0) == 1);
 		}
 		{ auto f = t; f.erase(f.begin() + 7); OK(Until(f, 12).exchanges.size() == 4); }                 // the person erased item 8
-		OK(Read("lixo\n[x < 1] a\n[5 < 9] b\n[3 < 3] c\n[4 < 1\nPlayer: x\n").empty());
+		OK(Read("junk\n[x < 1] a\n[5 < 9] b\n[3 < 3] c\n[4 < 1\nPlayer: x\n").empty());
 		OK(Outside(40, 40) == 0 && Outside(41, 40) == 16 && Outside(56, 40) == 16 && Outside(57, 40) == 32 && Outside(0, 40) == 0);
 		OK(SingleLine("a\r\n b\t c  ") == "a b c" && SingleLine("caf\xC3\xA9s", 4) == "caf" && SingleLine("caf\xC3\xA9s", 5) == "caf");
 		{
-			Item o; o.id = 1; o.when = "Day 1"; o.playerId = "oi"; o.companionId = "<voice:calm> ola"; o.heard = { "(Day 1, 09:00, Milford)", "Walter Garvin: They took the museum." };
+			Item o; o.id = 1; o.when = "Day 1"; o.playerId = "oi"; o.companionId = "<voice:calm> hello"; o.heard = { "(Day 1, 09:00, Milford)", "Walter Garvin: They took the museum." };
 			const auto l = Read(WriteDown(o)); OK(l.size() == 1 && l[0].heard == o.heard && l[0].playerId == "oi" && l[0].companionId == o.companionId);
 			const auto s2 = Until(l, 1); OK(Talk(s2, 1).find("Heard nearby, Walter Garvin: They took the museum.\n(Day 1)\nPlayer: oi") != std::string::npos);
 			OK(Proven(s2, 1, "they took the museum") && Heard({}).empty() && Heard(o.heard).starts_with("[Heard]\n(Day 1"));
@@ -227,7 +227,7 @@ int main()
 		OK(Apply(s, 2, "none") && !Apply(s, 2, "") && !Apply(s, 2, "Sure! Here are the notes.") && !Apply(s, 1, "+ The player distrusts the Council. || I don't trust the Council"));
 		OK(Apply(s, 2, "- 1") && s.facts.size() == 1);                                               // with few, erasing alone is not valid
 		OK(Apply(s, 2, "- 1\n+ Tommy was taken from Cellar 9. || Tommy from the cellar") && s.facts.size() == 1 && s.facts[0].starts_with("Tommy was"));  // replacing is
-		s.facts.clear(); for (int i = 0; i < 20; ++i) s.facts.push_back("fato " + std::to_string(i));
+		s.facts.clear(); for (int i = 0; i < 20; ++i) s.facts.push_back("fact " + std::to_string(i));
 		std::string everything; for (int i = 1; i <= 20; ++i) everything += "- " + std::to_string(i) + "\n";
 		OK(Apply(s, 2, everything) && s.facts.size() == 10 && Apply(s, 2, everything) && s.facts.size() == 6 && Apply(s, 2, everything) && s.facts.size() == 6);
 		OK(Apply(s, 2, "- 1 because it is old\n- 99\nnone") && s.facts.size() == 6);
@@ -241,7 +241,7 @@ int main()
 			const auto v = Until(Read(WriteDown(n)), 2); OK(v.about == r.about && v.facts == r.facts);
 			OK(Block(r, true).find("as far as you know: A parent") != std::string::npos && Block(r).find("A parent") == std::string::npos && Block({}, true).find("nothing yet") != std::string::npos && Talk(r, 1).find("A parent") == std::string::npos);
 		}
-		OK(Block({}).empty() && Block(s).find("- fato") != std::string::npos && Talk(s, 2).find("Tommy from the cellar") != std::string::npos);
+		OK(Block({}).empty() && Block(s).find("- fact") != std::string::npos && Talk(s, 2).find("Tommy from the cellar") != std::string::npos);
 	}
 	{
 		using namespace cost;
@@ -289,8 +289,8 @@ int main()
 		const auto f = read(kAnswers, R"({"type":"response.completed","response":{"incomplete_details":null,"usage":{"input_tokens":900,"input_tokens_details":{"cached_tokens":512},"output_tokens":7}}})", u);
 		OK(f.finishAt && !f.cutOff && !f.errorText && u.input == 900 && u.cache == 512 && u.output == 7 && read(kAnswers, R"({"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"}}})", u).cutOff);
 		OK(read(kShared, R"({"choices":[{"delta":{"content":"A"},"finish_reason":"length"}],"usage":{"prompt_tokens":5,"prompt_tokens_details":{"cached_tokens":2},"completion_tokens":1}})", u).cutOff && u.input == 5 && u.cache == 2);
-		OK(Ratio(R"({"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low"}})") == 402 && Ratio(R"({"error":{"code":"insufficient_quota","type":"insufficient_quota"}})") == 402 && Ratio(R"({"detail":"x"})") == 0 && Ratio("nada") == 0);
-		json::ValueOf ms; OK(json::Reader(R"({"models":[{"slug":"escondido-luna","visibility":"hide"},{"slug":"gpt-6.2-sol","visibility":"list"},{"slug":"gpt-6-luna","visibility":"list"}]})").Read(ms) && Choose(ms) == "gpt-6-luna" && Choose({}).empty());
+		OK(Ratio(R"({"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low"}})") == 402 && Ratio(R"({"error":{"code":"insufficient_quota","type":"insufficient_quota"}})") == 402 && Ratio(R"({"detail":"x"})") == 0 && Ratio("nothing") == 0);
+		json::ValueOf ms; OK(json::Reader(R"({"models":[{"slug":"hidden-luna","visibility":"hide"},{"slug":"gpt-6.2-sol","visibility":"list"},{"slug":"gpt-6-luna","visibility":"list"}]})").Read(ms) && Choose(ms) == "gpt-6-luna" && Choose({}).empty());
 	}
 	{
 		using namespace chatgpt;
@@ -301,15 +301,15 @@ int main()
 		const auto pc = NewPc(); OK(pc.size() == 45 && pc.starts_with("urn:uuid:") && pc[23] == '4' && pc != NewPc());
 		Account c; c.pc = pc; Attempt t; OK(Begin(t, 1455) && t.comeBack == "http://127.0.0.1:1455/auth/callback");
 		auto l = Login(EMITTER, c, t); OK(l.find("client_id=dynamic_agent_client&agent_name_hint=AI%20Companion%20Framework") != l.npos && l.find("id_token_hint") == l.npos && l.find(t.proof) == l.npos);
-		c.cliente = "oaiapp_1"; c.id = "ID"; l = Login(EMITTER, c, t); OK(l.find("client_id=oaiapp_1&id_token_hint=ID") != l.npos && l.find("agent_name_hint") == l.npos); c.id.assign(1500, 'x'); l = Login(EMITTER, c, t); OK(l.size() < 2000 && l.find("id_token_hint") == l.npos); c.id = "ID";
-		c.renew = "segredo-r"; c.access = "segredo-a"; c.whom = "eu"; c.until = 1800000000;
-		const auto p = std::filesystem::temp_directory_path() / ("chatgpt-prova-" + std::to_string(GetCurrentProcessId()) + ".bin");
-		OK(Store(p, c)); { std::ifstream a(p, std::ios::binary); const std::string b(std::istreambuf_iterator<char>(a), {}); OK(!b.empty() && b.find("segredo") == b.npos); }
-		auto d = Open(p); OK(d.PoweredOn() && d.pc == pc && d.renew == "segredo-r" && d.until == 1800000000 && d.whom == "eu"); d.ExitNow(); OK(!d.PoweredOn() && d.cliente == "oaiapp_1" && d.id.empty());
+		c.clientId = "oaiapp_1"; c.id = "ID"; l = Login(EMITTER, c, t); OK(l.find("client_id=oaiapp_1&id_token_hint=ID") != l.npos && l.find("agent_name_hint") == l.npos); c.id.assign(1500, 'x'); l = Login(EMITTER, c, t); OK(l.size() < 2000 && l.find("id_token_hint") == l.npos); c.id = "ID";
+		c.renew = "secret-r"; c.access = "secret-a"; c.whom = "eu"; c.until = 1800000000;
+		const auto p = std::filesystem::temp_directory_path() / ("chatgpt-proof-" + std::to_string(GetCurrentProcessId()) + ".bin");
+		OK(Store(p, c)); { std::ifstream a(p, std::ios::binary); const std::string b(std::istreambuf_iterator<char>(a), {}); OK(!b.empty() && b.find("secret") == b.npos); }
+		auto d = Open(p); OK(d.PoweredOn() && d.pc == pc && d.renew == "secret-r" && d.until == 1800000000 && d.whom == "eu"); d.ExitNow(); OK(!d.PoweredOn() && d.clientId == "oaiapp_1" && d.id.empty());
 		std::filesystem::remove(p); OK(!Open(p).PoweredOn());
-		bool can = false; OK(ReadExchange(R"({"access_token":"n","expires_in":3600,"scope":"openid chatgpt.tokens.use.direct"})", 100, c, can) && can && c.renew == "segredo-r" && c.access == "n" && c.until == 3700 && !ReadExchange("{}", 1, c, can));
+		bool can = false; OK(ReadExchange(R"({"access_token":"n","expires_in":3600,"scope":"openid chatgpt.tokens.use.direct"})", 100, c, can) && can && c.renew == "secret-r" && c.access == "n" && c.until == 3700 && !ReadExchange("{}", 1, c, can));
 		OK(Finished(R"({"error":"invalid_grant"})") && Finished(R"({"error":{"code":"refresh_token_reused"}})") && !Finished(R"({"error":"invalid_client"})") && !Finished("<html>"));
 		OK(Check("a.b", "{}", EMITTER, "c", "n", 1).empty() && Check("e30.e30.AA", R"({"keys":[]})", EMITTER, "c", "n", 1).empty());
 	}
-	std::puts("TEXTO CERTO");
+	std::puts("TEXT RIGHT");
 }

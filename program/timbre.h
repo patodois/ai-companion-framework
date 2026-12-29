@@ -54,8 +54,8 @@ namespace timbre
 			const std::vector<float> x = s;
 			for (int i = 0; i < n; ++i) {
 				float v = 0;
-				const int de = std::max(0, i + t / 2 - n + 1), until = std::min(t - 1, i + t / 2);
-				for (int k = de; k <= until; ++k) {
+				const int origin = std::max(0, i + t / 2 - n + 1), until = std::min(t - 1, i + t / 2);
+				for (int k = origin; k <= until; ++k) {
 					v += a_h[static_cast<std::size_t>(k)] * x[static_cast<std::size_t>(i + t / 2 - k)];
 				}
 				s[static_cast<std::size_t>(i)] = v;

@@ -38,7 +38,7 @@ Read this before changing anything. It is written so that you can start without 
 | `package/` | The defaults that ship with the program |
 | `examples/talk.py` | The smallest possible game |
 
-Comments and names in the code are in Portuguese for now. Everything a player or another developer reads is in English.
+Everything is in English: names, comments, log lines, setting names, file names and guides.
 
 ## Rules
 

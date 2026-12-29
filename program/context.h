@@ -17,11 +17,11 @@ namespace contextOf
 		if (!json::Reader(a_body).Read(v)) {
 			return 0;
 		}
-		int mine = 0, some = 0;
+		int mine = 0, othersSize = 0;
 		const auto account = [&](const json::ValueOf& a_n, bool a_mine) {
 			const int n = a_n.number > 0 && a_n.number < 1e8 ? static_cast<int>(a_n.number) : 0;
 			const auto smallest = [n](int& a_x) { a_x = !n ? a_x : a_x ? std::min(a_x, n) : n; };
-			smallest(some);
+			smallest(othersSize);
 			if (a_mine) {
 				smallest(mine);
 			}
@@ -34,6 +34,6 @@ namespace contextOf
 			}
 		}
 		account(v["default_generation_settings"]["n_ctx"], true);
-		return mine ? mine : a_model.empty() ? some : 0;
+		return mine ? mine : a_model.empty() ? othersSize : 0;
 	}
 }

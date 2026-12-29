@@ -19,7 +19,7 @@ namespace account
 #else
 	constexpr bool POWERED_ON = false;
 #endif
-	constexpr int CONTEXTO = 8000;  // fixed on the server
+	constexpr int CONTEXT_TOKENS = 8000;  // fixed on the server
 	constexpr int SECONDS_OF = 60;    // the longest answer it accepts
 
 	// The maximum of each field, on the server. A longer field gets the whole request refused, so the cut is made here.

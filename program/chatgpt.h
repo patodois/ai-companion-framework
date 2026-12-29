@@ -1,7 +1,7 @@
 #pragma once
 // "Sign in with ChatGPT": people use their own plan, with their own sign-in, by the path OpenAI publishes for open programs
 // that run on the PC of whoever uses them: https://developers.openai.com/siwc/token-sharing-open-source
-// Here is what needs no network: the random numbers, the address of the sign-in, the check of who came in and the vault.
+// Here is what needs no network: the random numbers, the address of the sign-in, the check of who came in and the safe.
 // What the sign-in returns stays in a file that only this Windows account can open (DPAPI). It never goes to a log.
 #include "text.h"
 #include "vision.h"
@@ -138,11 +138,11 @@ namespace chatgpt
 	struct Account
 	{
 		std::string pc;       // of this PC, forever
-		std::string cliente;  // the number OpenAI gave this program on this PC
+		std::string clientId;  // the number OpenAI gave this program on this PC
 		std::string whom;     // the account, checked
 		std::string id, access, renew;
 		long long until{ 0 };   // when the access expires
-		bool PoweredOn() const { return !cliente.empty() && !renew.empty(); }
+		bool PoweredOn() const { return !clientId.empty() && !renew.empty(); }
 		void ExitNow()  // the number of the program and of the PC stay: OpenAI asks for them to be reused
 		{
 			for (auto* s : { &id, &access, &renew }) {
@@ -158,8 +158,8 @@ namespace chatgpt
 		Account c;
 		std::ifstream f(a_p, std::ios::binary);
 		std::string b(std::istreambuf_iterator<char>(f), {});
-		DATA_BLOB de{ static_cast<DWORD>(b.size()), reinterpret_cast<BYTE*>(b.data()) }, stop{};
-		if (b.empty() || !CryptUnprotectData(&de, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &stop)) {
+		DATA_BLOB origin{ static_cast<DWORD>(b.size()), reinterpret_cast<BYTE*>(b.data()) }, stop{};
+		if (b.empty() || !CryptUnprotectData(&origin, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &stop)) {
 			return c;
 		}
 		json::ValueOf v;
@@ -172,9 +172,9 @@ namespace chatgpt
 	}
 	inline bool Store(const std::filesystem::path& a_p, const Account& a_c)
 	{
-		auto t = "{\"pc\":" + json::Quotes(a_c.pc) + ",\"client\":" + json::Quotes(a_c.cliente) + ",\"subject\":" + json::Quotes(a_c.whom) + ",\"id\":" + json::Quotes(a_c.id) + ",\"access\":" + json::Quotes(a_c.access) + ",\"refresh\":" + json::Quotes(a_c.renew) + ",\"until\":" + std::to_string(a_c.until) + "}";
-		DATA_BLOB de{ static_cast<DWORD>(t.size()), reinterpret_cast<BYTE*>(t.data()) }, stop{};
-		const bool ok = CryptProtectData(&de, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &stop);
+		auto t = "{\"pc\":" + json::Quotes(a_c.pc) + ",\"client\":" + json::Quotes(a_c.clientId) + ",\"subject\":" + json::Quotes(a_c.whom) + ",\"id\":" + json::Quotes(a_c.id) + ",\"access\":" + json::Quotes(a_c.access) + ",\"refresh\":" + json::Quotes(a_c.renew) + ",\"until\":" + std::to_string(a_c.until) + "}";
+		DATA_BLOB origin{ static_cast<DWORD>(t.size()), reinterpret_cast<BYTE*>(t.data()) }, stop{};
+		const bool ok = CryptProtectData(&origin, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &stop);
 		SecureZeroMemory(t.data(), t.size());
 		if (!ok) {
 			return false;
@@ -203,10 +203,10 @@ namespace chatgpt
 	}
 	inline std::string Login(const std::string& a_emitter, const Account& a_c, const Attempt& a_t)
 	{
-		const bool fresh = a_c.cliente.empty();
+		const bool fresh = a_c.clientId.empty();
 		const auto card = Url(a_c.id);
 		const bool fits = !card.empty() && card.size() < 1200;  // Windows does not open in the browser an address longer than 2083 letters; without this the page only asks which account
-		return a_emitter + "/api/accounts/authorize?client_id=" + Url(fresh ? FRESH : a_c.cliente) + (fresh ? "&agent_name_hint=" + Url(MENU_ID) : fits ? "&id_token_hint=" + card : "") + "&ext_agent_host_id=" + Url(a_c.pc) + "&response_type=code&redirect_uri=" + Url(a_t.comeBack) + "&scope=" + Url(SCOPE) + "&resource=" + Url(RESOURCE) + "&state=" + a_t.stateOf + "&nonce=" + a_t.only + "&code_challenge_method=S256&code_challenge=" + Base64Url(Sha256(a_t.proof));
+		return a_emitter + "/api/accounts/authorize?client_id=" + Url(fresh ? FRESH : a_c.clientId) + (fresh ? "&agent_name_hint=" + Url(MENU_ID) : fits ? "&id_token_hint=" + card : "") + "&ext_agent_host_id=" + Url(a_c.pc) + "&response_type=code&redirect_uri=" + Url(a_t.comeBack) + "&scope=" + Url(SCOPE) + "&resource=" + Url(RESOURCE) + "&state=" + a_t.stateOf + "&nonce=" + a_t.only + "&code_challenge_method=S256&code_challenge=" + Base64Url(Sha256(a_t.proof));
 	}
 
 	// ------------------------------------------------------------ who came in

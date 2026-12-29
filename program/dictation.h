@@ -98,8 +98,8 @@ namespace dictation
 			if (!spoke) {
 				return a_s;
 			}
-			const auto de = std::min((beginning > 75 ? beginning - 15 : 0) * STEP, a_s.size()), until = std::min((finishAt + 20) * STEP, a_s.size());
-			return { a_s.begin() + static_cast<std::ptrdiff_t>(de), a_s.begin() + static_cast<std::ptrdiff_t>(std::max(de, until)) };
+			const auto origin = std::min((beginning > 75 ? beginning - 15 : 0) * STEP, a_s.size()), until = std::min((finishAt + 20) * STEP, a_s.size());
+			return { a_s.begin() + static_cast<std::ptrdiff_t>(origin), a_s.begin() + static_cast<std::ptrdiff_t>(std::max(origin, until)) };
 		}
 
 	private:
@@ -295,7 +295,7 @@ namespace dictation
 	inline Heard WriteDown(const std::vector<std::int16_t>& a_sound, std::string_view a_language = "English", const wchar_t* a_category = SPCAT_RECOGNIZERS)
 	{
 		Heard r;
-		const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
+		const bool comStarted = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
 		[&] {
 			Com<ISpObjectToken> t;
 			Com<ISpRecognizer> q;
@@ -340,7 +340,7 @@ namespace dictation
 			}
 			g->SetDictationState(SPRS_INACTIVE);
 		}();
-		if (com) {
+		if (comStarted) {
 			CoUninitialize();
 		}
 		while (!r.text.empty() && r.text.back() == L' ') {
@@ -358,7 +358,7 @@ namespace dictation
 	inline std::vector<Input> Inputs()
 	{
 		std::vector<Input> r;
-		const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
+		const bool comStarted = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
 		{
 			Com<IMMDeviceEnumerator> everyone;
 			CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), everyone.V());
@@ -389,7 +389,7 @@ namespace dictation
 				r.push_back(std::move(e));
 			}
 		}
-		if (com) {
+		if (comStarted) {
 			CoUninitialize();
 		}
 		return r;
@@ -508,8 +508,8 @@ namespace dictation
 				levelOf = voice.Spoke() ? std::max(levelOf, std::max(voice.LevelOf(), 1)) : levelOf;
 				if (voice.Spoke() && (voice.Silent() >= silence || static_cast<float>(n - voice.Beginning()) * 0.02F >= maximum)) {
 					if (voice.FinishAt() - voice.Beginning() >= 12) {  // a quarter of a second: less than that is not a word
-						const auto de = std::max(voice.Beginning(), takenOut + 15) - 15 - takenOut, until = voice.FinishAt() + 20 - takenOut;
-						sentence.assign(sound.begin() + static_cast<std::ptrdiff_t>(de * STEP), sound.begin() + static_cast<std::ptrdiff_t>(std::min(until * STEP, iHeard + STEP)));
+						const auto origin = std::max(voice.Beginning(), takenOut + 15) - 15 - takenOut, until = voice.FinishAt() + 20 - takenOut;
+						sentence.assign(sound.begin() + static_cast<std::ptrdiff_t>(origin * STEP), sound.begin() + static_cast<std::ptrdiff_t>(std::min(until * STEP, iHeard + STEP)));
 					}
 					voice.Restart();
 					levelOf = 0;
