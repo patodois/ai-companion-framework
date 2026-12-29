@@ -4,8 +4,10 @@
 #define NOMINMAX
 #include <Windows.h>
 #include "ditado.h"
+#include "chatgpt.h"
 #include "contexto.h"
 #include "custo.h"
+#include "formato.h"
 #include <fstream>
 #include "memoria.h"
 #include "texto.h"
@@ -224,6 +226,54 @@ int main()
 		const std::string s = R"({"models":[{"key":"g/x","max_context_length":131072,"loaded_instances":[{"id":"g/x:2","config":{"context_length":8192}}]},{"key":"y","loaded_instances":[]}]})";
 		OK(Le(s, "g/x") == 8192 && Le(s, "g/x:2") == 8192 && Le(s, "y") == 0 && Le(s, "") == 8192);
 		OK(Le(R"({"default_generation_settings":{"n_ctx":1024}})", "z") == 1024 && Le(R"({"models":[]})", "") == 0 && Le("Not Found", "") == 0 && Le(R"({"models":[{"name":"b","context_length":-5}]})", "b") == 0);
+	}
+	{
+		using namespace formato;
+		OK(De(L"/v1/messages") == kAnthropic && De(L"/v1/responses/") == kRespostas && De(L"/v1/chat/completions?x=/messages") == kComum);
+		const std::string conversa = R"({"role":"system","content":"Rules \"a\"\nb"},{"role":"user","content":"Hi"},{"role":"assistant","content":"<voice:calm>Hello."},{"role":"user","content":""},{"role":"user","content":"Go"})";
+		{ const std::string certo = R"({"model":"claude-haiku-5-5","thinking":{"type":"disabled"},"output_config":{"effort":"low"},"stream":true,"max_tokens":160,"system":[{"type":"text","text":"Rules \"a\"\nb","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"text","text":"Hi"}]},{"role":"assistant","content":[{"type":"text","text":"<voice:calm>Hello.","cache_control":{"type":"ephemeral"}}]},{"role":"user","content":[{"type":"text","text":"Go"}]}]})"; OK(Corpo(kAnthropic, "claude-haiku-5-5", conversa, 160, false) == certo); }
+		const auto opus = Corpo(kAnthropic, "claude-opus-5-6", conversa, 160, false);
+		OK(Tem(opus, R"("max_tokens":4160,"fallbacks":"default")") && !Tem(opus, "thinking") && !Tem(Corpo(kAnthropic, "claude-haiku-4-5", conversa, 160, false), "effort"));
+		{ const std::string certo = R"({"model":"gpt-6-luna","reasoning":{"effort":"none"},"stream":true,"store":false,"max_output_tokens":160,"instructions":"Rules \"a\"\nb","input":[{"role":"user","content":"Hi"},{"role":"assistant","content":"<voice:calm>Hello."},{"role":"user","content":"Go"}]})"; OK(Corpo(kRespostas, "gpt-6-luna", conversa, 160, false) == certo); }
+		const auto plano = Corpo(kRespostas, "gpt-6.2-sol", conversa, 160, true);
+		OK(!Tem(plano, "max_output_tokens") && Tem(plano, R"("effort":"low")") && Tem(plano, R"("store":false)") && !Tem(plano, "temperature"));
+		OK(!Tem(SemAjustes(kRespostas, "gpt-6.2-sol", plano), "reasoning") && SemAjustes(kRespostas, "gpt-6.2-sol", SemAjustes(kRespostas, "gpt-6.2-sol", plano)).empty());
+		const std::string foto = R"({"role":"user","content":[{"type":"text","text":"See"},{"type":"image_url","image_url":{"url":"data:image/jpeg;base64,/9j/AA=="}}]})";
+		OK(Tem(Corpo(kAnthropic, "claude-haiku-5-5", foto, 9, false), R"([{"type":"text","text":"See"},{"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":"/9j/AA=="}}])"));
+		OK(Tem(Corpo(kRespostas, "gpt-6-luna", foto, 9, false), R"([{"type":"input_text","text":"See"},{"type":"input_image","image_url":"data:image/jpeg;base64,/9j/AA=="}])"));
+		OK(Corpo(kAnthropic, "x", "{", 9, false).empty());
+		const auto le = [](Qual q, const char* t, custo::Uso& u) { json::Valor v; OK(json::Leitor(t).Le(v)); return Le(q, v, u); };
+		custo::Uso u;
+		le(kAnthropic, R"({"type":"message_start","message":{"usage":{"input_tokens":10,"cache_creation_input_tokens":200,"cache_read_input_tokens":3000,"output_tokens":1}}})", u);
+		OK(u.entrada == 3210 && u.cache == 3000);
+		OK(le(kAnthropic, R"({"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Hey"}})", u).texto == "Hey" && le(kAnthropic, R"({"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hmm"}})", u).texto.empty());
+		OK(le(kAnthropic, R"({"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":42}})", u).cortada && u.saida == 42 && le(kAnthropic, R"({"type":"message_delta","delta":{"stop_reason":"refusal"},"usage":{"output_tokens":2}})", u).erro == kRecusou);
+		OK(le(kAnthropic, R"({"type":"error","error":{"type":"overloaded_error","message":"x"}})", u).erro == 503 && le(kAnthropic, R"({"type":"message_stop"})", u).fim);
+		OK(le(kRespostas, R"({"type":"response.output_text.delta","delta":"Yo"})", u).texto == "Yo" && le(kRespostas, R"({"type":"response.failed","response":{"error":{"code":"subscription_sharing_usage_limit_exceeded"}}})", u).erro == kLimiteDoPlano);
+		const auto f = le(kRespostas, R"({"type":"response.completed","response":{"incomplete_details":null,"usage":{"input_tokens":900,"input_tokens_details":{"cached_tokens":512},"output_tokens":7}}})", u);
+		OK(f.fim && !f.cortada && !f.erro && u.entrada == 900 && u.cache == 512 && u.saida == 7 && le(kRespostas, R"({"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"}}})", u).cortada);
+		OK(le(kComum, R"({"choices":[{"delta":{"content":"A"},"finish_reason":"length"}],"usage":{"prompt_tokens":5,"prompt_tokens_details":{"cached_tokens":2},"completion_tokens":1}})", u).cortada && u.entrada == 5 && u.cache == 2);
+		OK(Razao(R"({"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low"}})") == 402 && Razao(R"({"error":{"code":"insufficient_quota","type":"insufficient_quota"}})") == 402 && Razao(R"({"detail":"x"})") == 0 && Razao("nada") == 0);
+		json::Valor ms; OK(json::Leitor(R"({"models":[{"slug":"escondido-luna","visibility":"hide"},{"slug":"gpt-6.2-sol","visibility":"list"},{"slug":"gpt-6-luna","visibility":"list"}]})").Le(ms) && Escolhe(ms) == "gpt-6-luna" && Escolhe({}).empty());
+	}
+	{
+		using namespace chatgpt;
+		std::string x; OK(Base64Url("\xFF\xEE?") == "_-4_" && DeBase64Url("_-4_", x) && x == "\xFF\xEE?" && !DeBase64Url("a+b", x));
+		OK(Base64Url(Sha256("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")) == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");  // o exemplo da RFC 7636
+		OK(DaBusca("code=a%2Fb+c&state=x&code2=n", "code") == "a/b c" && DaBusca("code2=n", "code").empty() && DaBusca("a=%4", "a") == "%4" && DaBusca("a=%41", "a") == "A" && Url("a b/ç") == "a%20b%2F%C3%A7");
+		OK(TemPalavra("openid chatgpt.tokens.use.direct email", USAR) && !TemPalavra("chatgpt.tokens.use.directo", USAR));
+		const auto pc = NovoPc(); OK(pc.size() == 45 && pc.starts_with("urn:uuid:") && pc[23] == '4' && pc != NovoPc());
+		Conta c; c.pc = pc; Tentativa t; OK(Comeca(t, 1455) && t.volta == "http://127.0.0.1:1455/auth/callback");
+		auto l = Login(EMISSOR, c, t); OK(l.find("client_id=dynamic_agent_client&agent_name_hint=AI%20Companion%20Framework") != l.npos && l.find("id_token_hint") == l.npos && l.find(t.prova) == l.npos);
+		c.cliente = "oaiapp_1"; c.id = "ID"; l = Login(EMISSOR, c, t); OK(l.find("client_id=oaiapp_1&id_token_hint=ID") != l.npos && l.find("agent_name_hint") == l.npos); c.id.assign(1500, 'x'); l = Login(EMISSOR, c, t); OK(l.size() < 2000 && l.find("id_token_hint") == l.npos); c.id = "ID";
+		c.renova = "segredo-r"; c.acesso = "segredo-a"; c.quem = "eu"; c.ate = 1800000000;
+		const auto p = std::filesystem::temp_directory_path() / ("chatgpt-prova-" + std::to_string(GetCurrentProcessId()) + ".bin");
+		OK(Guarda(p, c)); { std::ifstream a(p, std::ios::binary); const std::string b(std::istreambuf_iterator<char>(a), {}); OK(!b.empty() && b.find("segredo") == b.npos); }
+		auto d = Abre(p); OK(d.Ligada() && d.pc == pc && d.renova == "segredo-r" && d.ate == 1800000000 && d.quem == "eu"); d.Sai(); OK(!d.Ligada() && d.cliente == "oaiapp_1" && d.id.empty());
+		std::filesystem::remove(p); OK(!Abre(p).Ligada());
+		bool pode = false; OK(LeTroca(R"({"access_token":"n","expires_in":3600,"scope":"openid chatgpt.tokens.use.direct"})", 100, c, pode) && pode && c.renova == "segredo-r" && c.acesso == "n" && c.ate == 3700 && !LeTroca("{}", 1, c, pode));
+		OK(Acabou(R"({"error":"invalid_grant"})") && Acabou(R"({"error":{"code":"refresh_token_reused"}})") && !Acabou(R"({"error":"invalid_client"})") && !Acabou("<html>"));
+		OK(Confere("a.b", "{}", EMISSOR, "c", "n", 1).empty() && Confere("e30.e30.AA", R"({"keys":[]})", EMISSOR, "c", "n", 1).empty());
 	}
 	std::puts("TEXTO CERTO");
 }

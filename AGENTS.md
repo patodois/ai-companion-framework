@@ -18,13 +18,16 @@ Read this before changing anything. It is written so that you can start without 
 
 | Path | What it holds |
 |---|---|
-| `programa/main.cpp` | The conversation, the rules sent to the model, the voice, the key window, the pipes |
+| `programa/main.cpp` | The conversation, the rules sent to the model, the voice, the pipes |
 | `programa/memoria.h` | Memory: the file, what was known at each save, the summaries and their proof |
 | `programa/texto.h` | JSON, the stream, cutting sentences, reading tags |
 | `programa/contexto.h` | How much context a local model was loaded with |
 | `programa/lingua.h`, `palavras.h` | Which language the player wrote in |
 | `programa/ditado.h` | The microphone, when to stop, speech recognition |
-| `programa/janela_microfone.h` | The window that picks and tests the microphone |
+| `programa/formato.h` | The three formats a service may speak, and why it refused |
+| `programa/chatgpt.h` | Signing in with a ChatGPT plan: the address, the proof, the file that keeps it |
+| `programa/janela.h` | The only window: key, plan, account and microphone are sections of it |
+| `programa/janela_microfone.h` | The microphone section |
 | `programa/conta.h` | The optional account service. Only in a build with `account` |
 | `programa/timbre.h` | Correcting the timbre of the voice |
 | `programa/visao.h` | The picture, into JPEG |

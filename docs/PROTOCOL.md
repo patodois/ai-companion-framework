@@ -17,9 +17,22 @@ The game starts the program and keeps it open while it runs:
 | `/logs` | Where the log and the cost record go. | the data folder |
 | `/characters` | One folder per character, each with a `profile.txt`. | `characters` beside the program |
 
-`AICompanionFramework.exe /key <address> <model> /data <folder>` opens the window where the player saves a key for that service. The key goes to the Windows Credential Manager. It never travels over this link, and the game never sees it.
+`AICompanionFramework.exe /window <section> /data <folder> /settings "<setting=value, one per line>"` opens the window of the program at one section. If it is already open, it only changes section, so there is never a second one.
 
-`AICompanionFramework.exe /microphone /data <folder> /settings "<setting=value, one per line>"` opens the window where the player picks the microphone and tests it: the volume as they speak, what was understood, and the sound played back. Send the `Microphone.*` settings and `Model.language`, so the test hears as the game does. The sound stays in memory.
+| Section | What it is for |
+|---|---|
+| `key` | Saving and testing the key of the service in `Model.url`. It goes to the Windows Credential Manager. It never travels over this link, and the game never sees it. |
+| `plan` | Signing in with a ChatGPT plan, seeing its usage, signing out. |
+| `microphone` | Picking the microphone and testing it: the volume as they speak, what was understood, and the sound played back. The sound stays in memory. |
+| `service` | The one of the three that the settings need: `plan` when `Model.kind` is `chatgpt`, else `key`. |
+
+Send the `Model.*` and `Microphone.*` settings, so the window talks about the same service and hears as the game does. These change how it looks:
+
+| Key | Default | What it does |
+|---|---|---|
+| `Window.title` | `AI Companion Framework` | The name of your mod. |
+| `Window.look` | empty | `terminal` = one colour on black, like an old screen, with the sections on top. |
+| `Window.color` | teal | Red, green and blue, as in `18,255,21`. |
 
 The program opens two pipes. The game connects to both, `in` first:
 
@@ -120,9 +133,10 @@ Send them right after the hello, and again when the player changes something. Wh
 
 | Key | Default | What it does |
 |---|---|---|
-| `Model.url`, `Model.model` | DeepSeek | Any address that speaks the OpenAI chat format. |
+| `Model.kind` | `chat` | `chat` = a service with a key, or a model on the PC. `chatgpt` = the player's ChatGPT plan. |
+| `Model.url`, `Model.model` | DeepSeek | The end of the address says the format: `/responses` is OpenAI Responses, `/messages` is Anthropic Messages, anything else is OpenAI chat. With `chatgpt`, leave the address out; the model `auto` picks a fast one the plan offers. |
 | `Model.language` | empty | The language the character speaks. Empty = the one the player writes in. |
-| `Model.temperature` | `1.0` | |
+| `Model.temperature` | `1.0` | Only for the OpenAI chat format. The others do not take it. |
 | `Model.context` | `8000` | The most tokens one request may use. With a local model, the framework asks Ollama, LM Studio or llama.cpp how much the model was loaded with, never sends more than that, and tells the player once when it is less than this. |
 | `Model.costLog` | `1` | One line of numbers per request, on this PC. |
 | `Limits.perMinute`, `Limits.perSession` | `12`, `300` | Requests to the model. |
@@ -142,7 +156,7 @@ Send them right after the hello, and again when the player changes something. Wh
 | `Voice.body` | empty | A folder inside the character's voice folder, for a character whose voice changes. |
 | `Microphone.enabled` | `0` | Off means it is never opened. |
 | `Microphone.input` | empty | The input, by its Windows id. The microphone window writes it to the player's `settings.ini`; empty = the Windows default. |
-| `Microphone.engine`, `Microphone.device` | `best`, `cpu` | |
+| `Microphone.engine`, `Microphone.device` | `best`, `cpu` | Which speech model, of those the player has: see [MODELS.md](MODELS.md). |
 | `Microphone.silence`, `Microphone.giveUp`, `Microphone.longest`, `Microphone.sensitivity` | `0`, `8`, `30`, `5` | Seconds of silence that end the recording (`0` = never), seconds before giving up when nobody speaks, the longest recording, and how loud speech must be. |
 
 What the model reads comes in this order: the fixed rules, built from the hello and the settings; the character's profile; the notes; the conversation; the situation. Change the settings only when something really changed: providers charge less for a beginning that stays the same.

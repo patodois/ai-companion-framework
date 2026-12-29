@@ -1,7 +1,6 @@
 // AI Companion Framework: o programa que roda ao lado de um jogo. Nao sabe nada de nenhum jogo: tudo chega pela ligacao (comum/protocolo.h).
-//   sem argumentos      janela para guardar a chave do modelo no cofre do Windows
-//   /key <endereco> <modelo>  a mesma janela, para o servico escolhido no jogo; com /account <nome deste mod>, liga este PC a conta do jogador
-//   /microphone  janela para escolher o microfone e testar; com /settings "<Microphone.x=y, um por linha>", os ajustes do jogo
+//   /window <secao>  a janela do programa: service (a do servico escolhido), key, plan, account ou microphone; com /settings "<x=y, um por linha>", os ajustes do jogo.
+//                    Sem argumentos, a do servico. Se ja estiver aberta, so muda de secao.
 //   /run <pid do jogo>  liga a voz, espera as frases do jogo, chama o modelo e devolve as falas
 //   Os dois aceitam /data <pasta>: memoria, vozes e settings.ini. /run aceita ainda /logs <pasta> e /characters <pasta dos perfis>.
 // A chave so existe no cofre do Windows e no cabecalho enviado ao endereco do modelo. Nunca vai para log.
@@ -17,10 +16,12 @@
 
 #include "../comum/pecas.h"
 #include "../comum/protocolo.h"
+#include "chatgpt.h"
 #include "conta.h"
 #include "contexto.h"
 #include "custo.h"
 #include "ditado.h"
+#include "formato.h"
 #include "lingua.h"
 #include "memoria.h"
 #include "texto.h"
@@ -39,6 +40,8 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <set>
 #include <thread>
 
 #pragma comment(lib, "winhttp")
@@ -210,13 +213,13 @@ namespace
 
 	bool Abre(const std::wstring& a_url, Endereco& a_e)
 	{
-		wchar_t h[256]{}, c[1024]{};
+		wchar_t h[256]{}, c[4096]{};
 		URL_COMPONENTS u{};
 		u.dwStructSize = sizeof(u);
 		u.lpszHostName = h;
 		u.dwHostNameLength = 256;
 		u.lpszUrlPath = c;
-		u.dwUrlPathLength = 1024;
+		u.dwUrlPathLength = 4096;
 		if (!WinHttpCrackUrl(a_url.c_str(), 0, 0, &u)) {
 			return false;
 		}
@@ -277,7 +280,9 @@ namespace
 		std::string nome;
 		bool certo{ false };
 		bool conta{ false };  // a conta do jogador em um servico que monta o pedido (conta.h); url = o comeco dos enderecos dele
-		bool PrecisaChave() const { return conta || !onde.Local(); }
+		bool plano{ false };  // o plano do ChatGPT de quem joga (chatgpt.h), em vez de uma chave
+		formato::Qual formato{ formato::kComum };
+		bool PrecisaChave() const { return conta || plano || !onde.Local(); }
 		Endereco Em(const wchar_t* a_fim) const
 		{
 			auto e = onde;
@@ -294,25 +299,24 @@ namespace
 
 	bool PorConta() { return Ini(L"Model", L"kind", L"") == L"account"; }
 
-	Modelo LeModelo()
+	bool PeloPlano() { return Ini(L"Model", L"kind", L"") == L"chatgpt"; }
+
+	Modelo FazModelo(bool a_conta, bool a_plano, const std::wstring& a_url, const std::string& a_nome)
 	{
 		Modelo m;
-		m.conta = PorConta();
-		m.url = Ini(L"Model", L"url", L"https://api.deepseek.com/chat/completions");
-		m.nome = U8(Ini(L"Model", L"model", L"deepseek-flash"));
+		m.conta = a_conta;
+		m.plano = a_plano;
+		m.url = a_url;
 		m.certo = Abre(m.url, m.onde) && (m.onde.https || m.onde.Local()) && (!m.conta || conta::LIGADA);  // chave nunca sai sem criptografia
-		m.nome = m.conta ? "account" : m.nome;
+		m.certo = m.certo && (!m.plano || m.onde.Local() || m.url == chatgpt::API);  // o login do ChatGPT so vai para a OpenAI
+		m.formato = m.plano ? formato::kRespostas : m.conta ? formato::kComum : formato::De(m.onde.caminho);
+		m.nome = m.conta ? "account" : a_nome;
 		return m;
 	}
-
-	custo::Uso LeUso(const json::Valor& a_v)
+	Modelo LeModelo()
 	{
-		custo::Uso u;
-		u.entrada = static_cast<int>(a_v["prompt_tokens"].numero);
-		// DeepSeek de um jeito, os outros do outro.
-		u.cache = static_cast<int>(std::max(a_v["prompt_cache_hit_tokens"].numero, a_v["prompt_tokens_details"]["cached_tokens"].numero));
-		u.saida = static_cast<int>(a_v["completion_tokens"].numero);
-		return u;
+		const bool plano = PeloPlano();
+		return FazModelo(PorConta(), plano, Ini(L"Model", L"url", plano ? chatgpt::API : L"https://api.deepseek.com/chat/completions"), U8(Ini(L"Model", L"model", plano ? L"auto" : L"deepseek-flash")));
 	}
 
 	void AnotaPedido(const Pedida& a_p, const char* a_tipo, const Modelo& a_m, int a_vez, const char* a_fim, int a_codigo, const custo::Uso& a_u)
@@ -348,26 +352,207 @@ namespace
 		return CredWriteW(&c, 0) != 0;
 	}
 
-	std::wstring Cabecalhos(const Modelo& a_m)
+	// ------------------------------------------------------------ o plano do ChatGPT
+	struct SoUm  // o jogo e a janela podem estar abertos juntos, e o que renova o login so vale uma vez
 	{
-		std::wstring h = L"Content-Type: application/json\r\nAccept: text/event-stream\r\n";
+		HANDLE h{ CreateMutexW(nullptr, FALSE, L"Local\\AICompanionFramework-ChatGPT") };
+		SoUm() { WaitForSingleObject(h, 40000); }
+		~SoUm()
+		{
+			ReleaseMutex(h);
+			CloseHandle(h);
+		}
+	};
+	fs::path CofreDoPlano() { return g_pessoal / "chatgpt.bin"; }
+	std::string Emissor()  // outro endereco so deste PC, para as provas
+	{
+		const auto u = Ini(L"ChatGPT", L"auth", L"");
+		Endereco e;
+		return !u.empty() && Abre(u, e) && e.Local() ? U8(u) : chatgpt::EMISSOR;
+	}
+	int PedeForma(const std::string& a_url, const std::string& a_corpo, std::string& a_r)
+	{
+		Endereco e;
+		a_r.clear();
+		return !Abre(W(a_url), e) ? 0 : Pede(e, a_corpo.empty() ? L"GET" : L"POST", L"Content-Type: application/x-www-form-urlencoded\r\nAccept: application/json\r\n", a_corpo, 15000, [&](int, std::string_view p) {
+			a_r += p;
+			return a_r.size() < 200000;
+		});
+	}
+
+	// O acesso de agora, renovado se estiver no fim. Vazio = a_codigo diz por que.
+	std::wstring Acesso(int& a_codigo)
+	{
+		const SoUm um;
+		auto c = chatgpt::Abre(CofreDoPlano());
+		if (!c.Ligada()) {
+			a_codigo = 401;
+			return {};
+		}
+		const auto agora = static_cast<long long>(time(nullptr));
+		if (c.ate - agora < 120 || c.ate - agora > 24 * 3600) {  // o segundo caso: mexeram no relogio
+			std::string r;
+			bool pode = false;
+			const int k = PedeForma(Emissor() + "/api/accounts/oauth/token", "grant_type=refresh_token&client_id=" + chatgpt::Url(c.cliente) + "&refresh_token=" + chatgpt::Url(c.renova) + "&resource=" + chatgpt::Url(chatgpt::RECURSO), r);
+			if (k == 200 && chatgpt::LeTroca(r, agora, c, pode)) {
+				if (!chatgpt::Guarda(CofreDoPlano(), c)) {
+					Log("plano do ChatGPT: nao consegui guardar o login renovado");
+				}
+			} else if (k >= 400 && k < 500 && chatgpt::Acabou(r)) {
+				Log("plano do ChatGPT: o login acabou (%d)", k);
+				c.Sai();
+				chatgpt::Guarda(CofreDoPlano(), c);
+				a_codigo = 401;
+				return {};
+			} else if (c.ate <= agora) {
+				Log("plano do ChatGPT: nao renovou agora (%d)", k);
+				a_codigo = k > 0 ? 503 : 0;
+				return {};
+			}
+			SecureZeroMemory(r.data(), r.size());
+		}
+		return W(c.acesso);
+	}
+
+	// Ha com o que se apresentar?
+	bool Ligado(const Modelo& a_m) { return !a_m.PrecisaChave() || (a_m.plano ? chatgpt::Abre(CofreDoPlano()).Ligada() : !LeChave(a_m).empty()); }
+
+	// Falso = nem adianta mandar, e a_codigo diz por que.
+	bool Cabecalhos(const Modelo& a_m, std::wstring& a_h, int& a_codigo)
+	{
+		a_h = L"Content-Type: application/json\r\nAccept: text/event-stream\r\n";
+		if (a_m.formato == formato::kAnthropic) {
+			a_h += L"anthropic-version: 2026-10-21\r\n";
+			a_h += formato::TemReserva(a_m.nome) ? L"anthropic-beta: server-side-fallback-2026-07-01\r\n" : L"";
+		}
 		if (a_m.PrecisaChave()) {
-			auto k = LeChave(a_m);
-			h += L"Authorization: Bearer " + k + L"\r\n";
+			auto k = a_m.plano ? Acesso(a_codigo) : LeChave(a_m);
+			if (a_m.plano && k.empty()) {
+				return false;
+			}
+			a_h += (a_m.formato == formato::kAnthropic ? L"x-api-key: " : L"Authorization: Bearer ") + k + L"\r\n";
 			SecureZeroMemory(k.data(), k.size() * sizeof(wchar_t));
 		}
-		return h;
+		return true;
 	}
+
+	// O plano nao diz de antemao que modelos a conta tem. Sem um escolhido no menu, pergunta uma vez. Devolve 200, ou por que nao deu.
+	std::mutex g_doPlanoTrava;
+	std::string g_doPlano;
+	int Completa(Modelo& a_m)
+	{
+		if (!a_m.plano || (!a_m.nome.empty() && a_m.nome != "auto")) {
+			return 200;
+		}
+		std::scoped_lock l(g_doPlanoTrava);
+		if (g_doPlano.empty()) {
+			std::wstring h;
+			int c = 0;
+			if (!Cabecalhos(a_m, h, c)) {
+				return c;
+			}
+			auto e = a_m.onde;
+			e.caminho = e.caminho.substr(0, e.caminho.rfind(L'/')) + L"/models";
+			std::string b;
+			c = Pede(e, L"GET", h, "", 10000, [&](int, std::string_view p) {
+				b += p;
+				return b.size() < 2000000;
+			});
+			json::Valor v;
+			const bool leu = json::Leitor(b).Le(v);
+			if (c != 200) {
+				const int r = leu ? formato::Razao(v) : 0;
+				return r ? r : c;
+			}
+			g_doPlano = leu ? formato::Escolhe(v) : "";
+			if (g_doPlano.empty()) {
+				return formato::kPlanoNaoVale;
+			}
+			Log("plano do ChatGPT: modelo %s", g_doPlano.c_str());
+		}
+		a_m.nome = g_doPlano;
+		return 200;
+	}
+
+	// Modelos que nao conhecem os ajustes de resposta rapida: descoberto na primeira recusa, vale ate o programa fechar.
+	std::mutex g_semAjustesTrava;
+	std::set<std::string> g_semAjustes;
 
 	std::string Pedido(const Modelo& a_m, const std::string& a_mensagens, int a_maximo, double a_temperatura = 1.0)
 	{
+		if (a_m.formato != formato::kComum) {  // nenhum dos dois aceita temperatura nos modelos de hoje
+			auto b = formato::Corpo(a_m.formato, a_m.nome, a_mensagens, a_maximo, a_m.plano);
+			std::scoped_lock l(g_semAjustesTrava);
+			const auto menos = g_semAjustes.contains(a_m.nome) ? formato::SemAjustes(a_m.formato, a_m.nome, b) : std::string{};
+			return menos.empty() ? b : menos;
+		}
 		char t[16]{};
 		std::snprintf(t, sizeof(t), "%.1f", a_temperatura);
-		std::string b = "{\"model\":" + json::Aspas(a_m.nome) + ",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"max_tokens\":" + std::to_string(a_maximo) + ",\"temperature\":" + t;
+		const bool openai = a_m.onde.host == L"api.openai.com";  // os modelos novos de la trocaram o nome do teto e recusam temperatura
+		std::string b = "{\"model\":" + json::Aspas(a_m.nome) + ",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"" + (openai ? "max_completion_tokens" : "max_tokens") + "\":" + std::to_string(a_maximo) + (openai ? ""s : ",\"temperature\":"s + t);
 		if (a_m.onde.host == L"api.deepseek.com") {
 			b += ",\"thinking\":{\"type\":\"disabled\"}";  // conversa rapida: sem pensar antes
 		}
 		return b + ",\"messages\":[" + a_mensagens + "]}";
+	}
+
+	// Manda e vai entregando o que chega, igual para qualquer servico. a_segue e perguntado a cada pedaco da rede: falso = desistir.
+	// Devolve o codigo HTTP, um dos motivos de formato.h, 0 se nem chegou la, ou -1 se parou no meio.
+	int Conversa(const Modelo& a_m, const Endereco& a_onde, std::string a_corpo, int a_espera, custo::Uso& a_uso, const std::function<void(const formato::Pedaco&)>& a_pedaco, const std::function<bool()>& a_segue)
+	{
+		for (;;) {
+			std::wstring h;
+			int codigo = 0;
+			if (!Cabecalhos(a_m, h, codigo)) {
+				return codigo;
+			}
+			Eventos ev;
+			std::string mal;  // o que o servico escreveu ao recusar
+			bool fim = false, parei = false;
+			int erro = 0;
+			codigo = Pede(a_onde, L"POST", h, a_corpo, a_espera, [&](int k, std::string_view p) {
+				if (k == 200) {
+					ev.Mais(p, [&](std::string_view l) {
+						json::Valor v;
+						if (l == "[DONE]" || !json::Leitor(l).Le(v)) {
+							return;
+						}
+						const auto d = formato::Le(a_m.formato, v, a_uso);
+						erro = erro ? erro : d.erro;
+						fim = fim || d.fim;
+						a_pedaco(d);
+					});
+				} else if (mal.size() < 8000) {
+					mal += p;
+				}
+				parei = !a_segue();
+				return !parei;
+			});
+			SecureZeroMemory(h.data(), h.size() * sizeof(wchar_t));
+			if (codigo == 200) {
+				// So o formato comum pode acabar sem dizer que acabou.
+				return erro ? erro : a_m.formato != formato::kComum && !fim && !parei ? -1 : 200;
+			}
+			if (codigo < 400 || a_m.conta) {
+				return codigo;
+			}
+			const int razao = formato::Razao(mal);
+			if (codigo == 400 && !razao && (formato::Tem(mal, "reasoning") || formato::Tem(mal, "thinking") || formato::Tem(mal, "effort") || formato::Tem(mal, "output_config"))) {
+				auto menos = formato::SemAjustes(a_m.formato, a_m.nome, a_corpo);
+				if (!menos.empty()) {
+					Log("modelo: %s nao aceita os ajustes de resposta rapida; vai sem eles", a_m.nome.c_str());
+					std::scoped_lock l(g_semAjustesTrava);
+					g_semAjustes.insert(a_m.nome);
+					a_corpo = std::move(menos);
+					continue;
+				}
+			}
+			if (a_m.plano && (codigo == 400 || codigo == 404)) {  // a conta pode ter perdido o modelo: pergunta de novo na proxima
+				std::scoped_lock l(g_doPlanoTrava);
+				g_doPlano.clear();
+			}
+			return razao ? razao : codigo == 529 ? 503 : a_m.plano && codigo == 403 ? formato::kPlanoNaoVale : codigo;
+		}
 	}
 
 	// So para o que ele diz. O resumo da memoria fica sempre na mesma, para nao inventar.
@@ -379,9 +564,15 @@ namespace
 		return fim == v.c_str() ? 1.0 : std::clamp(t, 0.0, 2.0);
 	}
 
-	const char* Explica(int a_codigo)
+	const char* Explica(int a_codigo, bool a_plano = false)
 	{
+		if (a_plano && a_codigo == 401) {
+			return "Your ChatGPT login has ended. Connect it again with the AI Key button in the menu.";
+		}
 		switch (a_codigo) {
+		case formato::kLimiteDoPlano: return "Your ChatGPT plan has reached its usage limit. Press Manage Usage in the AI Key window to see it.";
+		case formato::kPlanoNaoVale: return "This ChatGPT account cannot use its plan here. Choose a service with an API key instead.";
+		case formato::kRecusou: return "The AI model declined to answer that.";
 		case 0: case -1: return "Could not reach the AI model. Check your connection.";
 		case 400: case 404: case 422: return "The AI model refused the request. Check the model name.";
 		case 401: case 403: return "The API key was refused. Fix it with the AI Key button in the menu.";
@@ -396,7 +587,10 @@ namespace
 	bool VeCota(const Modelo& a_m, conta::Cota& a_c, int* a_codigo = nullptr)
 	{
 		std::string b;
-		const int c = Pede(a_m.Em(L"/account"), L"GET", Cabecalhos(a_m), "", 10000, [&](int, std::string_view p) {
+		std::wstring h;
+		int c = 0;
+		Cabecalhos(a_m, h, c);
+		c = Pede(a_m.Em(L"/account"), L"GET", h, "", 10000, [&](int, std::string_view p) {
 			b += p;
 			return b.size() < 20000;
 		});
@@ -409,7 +603,7 @@ namespace
 	std::string Motivo(const Modelo& a_m, int a_codigo)
 	{
 		if (!a_m.conta) {
-			return Explica(a_codigo);
+			return Explica(a_codigo, a_m.plano);
 		}
 		conta::Cota c;
 		if (a_codigo == 402) {
@@ -722,6 +916,10 @@ namespace
 		std::error_code ec;
 		if (quer == L"windows" || !fs::exists(motor, ec)) {
 			return {};
+		}
+		// Outro modelo do audio.cpp, escolhido a mao em settings.ini, passa na frente de todos.
+		if (const auto meu = Ini(L"Microphone", L"model", L""), familia = Ini(L"Microphone", L"family", L""); !familia.empty() && familia.find_first_of(L"\" ") == familia.npos && meu.find(L'"') == meu.npos && fs::is_regular_file(meu, ec)) {
+			return { motor, meu, familia };
 		}
 		Escolhido r;
 		for (const auto& d : fs::directory_iterator(pasta, ec)) {
@@ -1483,27 +1681,16 @@ namespace
 			ate = s.trocas[memoria::BLOCO - 1].id;
 		}
 		const auto t = GetTickCount64();
-		const auto m = LeModelo();
+		auto m = LeModelo();
+		if (Completa(m) != 200) {
+			return;  // a conversa ja avisou; a proxima linha tenta de novo
+		}
 		const auto msg = [](const char* a_p, const std::string& a_t) { return "{\"role\":\"" + std::string(a_p) + "\",\"content\":" + json::Aspas(a_t) + "}"; };
 		std::string r;
-		Eventos ev;
 		const Pedida pedida;
 		custo::Uso uso;
 		const auto corpo = m.conta ? conta::Corpo("memory", DoPersonagem(a_quem, g_letrasPorToken), s, 0, memoria::BLOCO, "") : Pedido(m, msg("system", memoria::Pedido(DoJogo(L"name"), DoJogo(L"memoryExample")) + (Retrato() ? memoria::PEDIDO_SOBRE : "")) + "," + msg("user", memoria::Conversa(s, memoria::BLOCO)), 700, 0.2);
-		const int codigo = Pede(m.conta ? m.Em(L"/character") : m.onde, L"POST", Cabecalhos(m), corpo, 60000, [&](int k, std::string_view p) {
-			if (k == 200) {
-				ev.Mais(p, [&](std::string_view l) {
-					json::Valor v;
-					if (l != "[DONE]" && json::Leitor(l).Le(v)) {
-						r += v["choices"][0]["delta"]["content"].texto;
-						if (v["usage"].tipo == json::Valor::kObjeto) {
-							uso = LeUso(v["usage"]);
-						}
-					}
-				});
-			}
-			return r.size() < 8000;
-		});
+		const int codigo = Conversa(m, m.conta ? m.Em(L"/character") : m.onde, corpo, 60000, uso, [&](const formato::Pedaco& p) { r += p.texto; }, [&] { return r.size() < 8000; });
 		if (uso.Veio()) {
 			g_conta.entrada += uso.entrada;
 			g_conta.repetida += uso.cache;
@@ -1561,12 +1748,12 @@ namespace
 		const auto momento = LeMomento(a_q.extra);
 		const auto& quem = momento.quem;
 		const auto& situacao = momento.situacao;
-		const auto m = LeModelo();
+		auto m = LeModelo();
 		const auto desiste = [&] {
 			Log("comentario: nao vai sair");
 			Volta(canal::kFalhou, a_q.id, {});
 		};
-		if (comenta && (!m.certo || (m.PrecisaChave() && LeChave(m).empty()) || (m.conta && GetTickCount64() < g_semCotaAte))) {
+		if (comenta && (!m.certo || !Ligado(m) || (m.conta && GetTickCount64() < g_semCotaAte))) {
 			return desiste();  // sem avisos: ninguem perguntou nada
 		}
 		if (!m.certo) {
@@ -1582,12 +1769,17 @@ namespace
 			g_paraVoz.Poe({ canal::kFim, a_q.id, {}, {} });
 			return;
 		}
-		if (m.conta && LeChave(m).empty()) {
+		if (m.conta && !Ligado(m)) {
 			Volta(canal::kAviso, a_q.id, "This PC is not connected to your account yet. Connect it with the AI Key button in the menu.");
 			g_paraVoz.Poe({ canal::kFim, a_q.id, {}, {} });
 			return;
 		}
-		if (m.PrecisaChave() && LeChave(m).empty()) {
+		if (m.plano && !Ligado(m)) {
+			Volta(canal::kAviso, a_q.id, "Your ChatGPT plan is not connected yet. Connect it with the AI Key button in the menu.");
+			g_paraVoz.Poe({ canal::kFim, a_q.id, {}, {} });
+			return;
+		}
+		if (!Ligado(m)) {
 			Volta(canal::kAviso, a_q.id, "No API key yet. Add one with the AI Key button in the menu.");
 			if (Fala()) {
 				g_paraVoz.Poe({ canal::kFala, a_q.id, "I do hear you, but I seem to have mislaid my train of thought.", quem + "/calm" });
@@ -1607,6 +1799,14 @@ namespace
 		}
 		if (cheio || static_cast<int>(recentes.size()) >= _wtoi(Ini(L"Limits", L"perMinute", L"12").c_str())) {
 			Volta(canal::kAviso, a_q.id, cheio ? "Conversation limit for this session reached. You can change it in the menu." : "One moment. Too many lines in the last minute.");
+			g_paraVoz.Poe({ canal::kFim, a_q.id, {}, {} });
+			return;
+		}
+		if (const int c = Completa(m); c != 200) {
+			if (comenta) {
+				return desiste();
+			}
+			Volta(canal::kAviso, a_q.id, Explica(c, m.plano));
 			g_paraVoz.Poe({ canal::kFim, a_q.id, {}, {} });
 			return;
 		}
@@ -1675,7 +1875,6 @@ namespace
 		double primeiro = 0;
 		int entrada = 0, repetida = 0, saida = 0;
 		for (int vez = 0; vez < 2 && a_q.id == g_vez; ++vez) {
-			Eventos ev;
 			Frases fr(folego.frase);
 			bool cortada = false;  // bateu no teto: o pedaco de frase que sobrou nao e dito
 			Etiquetas et;
@@ -1723,58 +1922,48 @@ namespace
 			const Pedida pedida;
 			custo::Uso uso;
 			const auto tipo = olhou ? "picture" : comenta ? "remark" : "talk";
-			bool calado = false, quebrou = false;
-			codigo = Pede(m.conta ? m.Em(L"/character") : m.onde, L"POST", Cabecalhos(m), m.conta ? envia : corpo, ESPERA_MODELO, [&](int k, std::string_view p) {
-				if (k == 200) {
-					ev.Mais(p, [&](std::string_view l) {
-						json::Valor v;
-						if (l == "[DONE]" || !json::Leitor(l).Le(v)) {
-							return;
+			bool calado = false;
+			codigo = Conversa(m, m.conta ? m.Em(L"/character") : m.onde, m.conta ? envia : corpo, ESPERA_MODELO, uso, [&](const formato::Pedaco& a_p) {
+				const auto& t = a_p.texto;
+				cortada = cortada || a_p.cortada;
+				if (!t.empty()) {
+					primeiro = primeiro > 0 ? primeiro : static_cast<double>(GetTickCount64() - agora) / 1000.0;
+					dito += t;
+					for (auto& p : et.Mais(t)) {
+						if (!fala && (!p.etiqueta || p.texto.starts_with("see:") || p.texto.starts_with("voice:") || p.texto.starts_with("feel:"))) {
+							// quem nao fala nao diz nada, escreva o modelo o que escrever
+						} else if (olhar) {
+							depois += p.texto.size();
+						} else if (p.etiqueta && p.texto.starts_with("see:")) {
+							olhar = !olhou && Enxerga();
+							alvo = QualVista(p.texto.substr(4));
+						} else if (!p.etiqueta) {
+							diz(fr.Mais(p.texto));
+						} else if (p.texto.starts_with("voice:")) {
+							diz(fr.Fim());  // o que veio antes ainda sai no tom de antes
+							ocasiao = p.texto.substr(6);
+							guarda += (guarda.empty() ? "<" : " <") + p.texto + ">";
+						} else if (p.texto.starts_with("do:") || p.texto.starts_with("feel:")) {
+							std::replace(p.texto.begin() + static_cast<std::ptrdiff_t>(p.texto.find(':')) + 1, p.texto.end(), ':', ' ');  // "open:8" vale o mesmo que "open 8"
+							guarda += (guarda.empty() || guarda.back() == '>' ? "<" : " <") + p.texto + ">";
+							p.texto[p.texto.find(':')] = ' ';
+							Volta(canal::kAcao, a_q.id, p.texto);
+						} else if ((p.texto.starts_with("look:") || p.texto.starts_with("emote:") || p.texto.starts_with("face:") || p.texto == "come:player") && gestos.size() < static_cast<std::size_t>(Frases::MARCAS)) {
+							fr.Marca(static_cast<int>(gestos.size()));
+							gestos.push_back(p.texto);
+							guarda += fala ? "" : "<" + p.texto + ">";
 						}
-						quebrou = quebrou || (m.conta && v["error"].tipo == json::Valor::kObjeto);
-						const auto& t = v["choices"][0]["delta"]["content"].texto;
-						cortada = cortada || v["choices"][0]["finish_reason"].texto == "length";
-						if (!t.empty()) {
-							primeiro = primeiro > 0 ? primeiro : static_cast<double>(GetTickCount64() - agora) / 1000.0;
-							dito += t;
-							for (auto& p : et.Mais(t)) {
-								if (!fala && (!p.etiqueta || p.texto.starts_with("see:") || p.texto.starts_with("voice:") || p.texto.starts_with("feel:"))) {
-									// quem nao fala nao diz nada, escreva o modelo o que escrever
-								} else if (olhar) {
-									depois += p.texto.size();
-								} else if (p.etiqueta && p.texto.starts_with("see:")) {
-									olhar = !olhou && Enxerga();
-									alvo = QualVista(p.texto.substr(4));
-								} else if (!p.etiqueta) {
-									diz(fr.Mais(p.texto));
-								} else if (p.texto.starts_with("voice:")) {
-									diz(fr.Fim());  // o que veio antes ainda sai no tom de antes
-									ocasiao = p.texto.substr(6);
-									guarda += (guarda.empty() ? "<" : " <") + p.texto + ">";
-								} else if (p.texto.starts_with("do:") || p.texto.starts_with("feel:")) {
-									std::replace(p.texto.begin() + static_cast<std::ptrdiff_t>(p.texto.find(':')) + 1, p.texto.end(), ':', ' ');  // "open:8" vale o mesmo que "open 8"
-									guarda += (guarda.empty() || guarda.back() == '>' ? "<" : " <") + p.texto + ">";
-									p.texto[p.texto.find(':')] = ' ';
-									Volta(canal::kAcao, a_q.id, p.texto);
-								} else if ((p.texto.starts_with("look:") || p.texto.starts_with("emote:") || p.texto.starts_with("face:") || p.texto == "come:player") && gestos.size() < static_cast<std::size_t>(Frases::MARCAS)) {
-									fr.Marca(static_cast<int>(gestos.size()));
-									gestos.push_back(p.texto);
-									guarda += fala ? "" : "<" + p.texto + ">";
-								}
-							}
-						}
-						if (v["usage"].tipo == json::Valor::kObjeto) {
-							uso = LeUso(v["usage"]);
-							entrada = uso.entrada;
-							repetida = uso.cache;
-							saida = uso.saida;
-						}
-					});
+					}
 				}
+				if (a_p.temUso) {
+					entrada = uso.entrada;
+					repetida = uso.cache;
+					saida = uso.saida;
+				}
+			}, [&] {
 				calado = primeiro <= 0 && GetTickCount64() - pedido > ESPERA_MODELO;
 				return a_q.id == g_vez && depois < 40 && !calado;
 			});
-			codigo = quebrou ? -1 : codigo;  // parou no meio, com a conexao em ordem
 			if (m.conta && codigo == 409 && a_q.id == g_vez && GetTickCount64() - agora < 12000) {  // a resposta anterior, que o jogador cortou, ainda esta fechando
 				Sleep(500);
 				--vez;
@@ -1825,7 +2014,7 @@ namespace
 				vez = -1;
 				continue;
 			}
-			if (olhou == 1 && (m.conta ? codigo == 422 : codigo >= 400 && codigo < 500 && codigo != 401 && codigo != 402 && codigo != 429)) {
+			if (olhou == 1 && (m.conta ? codigo == 422 : codigo >= 400 && codigo < formato::kLimiteDoPlano && codigo != 401 && codigo != 402 && codigo != 429)) {
 				Log("visao: este modelo nao aceitou a imagem (codigo %d)", codigo);
 				olhou = 2;
 				corpo = monta(msg("user", ultima) + "," + msg("assistant", memoria::UmaLinha(guarda)) + "," + msg("user", NAO_VISTO), ultima.size() + 300, 0);
@@ -2024,7 +2213,7 @@ namespace
 		}).detach();
 		CriaGrupo();
 		const auto m = LeModelo();
-		Log("ligado ao jogo %lu; modelo %s em %s; chave %s", a_pid, m.nome.c_str(), U8(m.onde.host).c_str(), !m.PrecisaChave() ? "nao precisa" : LeChave(m).empty() ? "falta" : "guardada");
+		Log("ligado ao jogo %lu; modelo %s em %s; chave %s", a_pid, m.nome.c_str(), U8(m.onde.host).c_str(), !m.PrecisaChave() ? "nao precisa" : Ligado(m) ? "guardada" : "falta");
 		{
 			std::error_code ec;
 			for (const auto& d : fs::directory_iterator(PastaDoJogo(), ec)) {  // o que sobrou da partida anterior
@@ -2102,275 +2291,7 @@ namespace
 		return 0;
 	}
 
-	// ------------------------------------------------------------ janela da chave
-	HWND g_campo, g_estado, g_salvar, g_testar, g_tirar, g_codigo;
-	constexpr UINT WM_TESTADO = WM_APP + 1, WM_CONTA = WM_APP + 2;
-	std::wstring g_mod;  // como este PC aparece na conta do jogador
-
-	// ---- a mesma janela, para ligar a conta: mostra um codigo, abre a pagina onde o jogador o confirma, e espera
-	enum Passo { kCodigo, kLigada, kErro };
-	struct Noticia  // do fio da rede para a janela
-	{
-		int tentativa;
-		std::wstring codigo, texto;
-	};
-	std::atomic<int> g_tentativa{ 0 };
-	std::string g_pagina;
-
-	void ContaAgora(HWND a_w, const std::wstring& a_t)
-	{
-		SetWindowTextW(g_estado, a_t.c_str());
-		const bool tem = !LeChave(LeModelo()).empty();
-		SetWindowTextW(g_salvar, tem ? L"Connect again" : L"Connect");
-		EnableWindow(g_testar, !g_pagina.empty());
-		EnableWindow(g_tirar, tem);
-		InvalidateRect(a_w, nullptr, TRUE);
-	}
-	void AbrePagina()
-	{
-		if (!g_pagina.empty() && Ini(L"Key", L"openPage", L"1") == L"1") {
-			ShellExecuteW(nullptr, L"open", W(g_pagina).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-		}
-	}
-	std::wstring Saldo(const Modelo& a_m, int& a_codigo)
-	{
-		conta::Cota c;
-		if (!VeCota(a_m, c, &a_codigo)) {
-			return {};
-		}
-		return L"Connected. " + std::to_wstring(c.Resta()) + L" of " + std::to_wstring(c.total) + L" replies left" + (c.renova.empty() ? L"." : L". They renew on " + W(c.renova) + L".");
-	}
-	void LigaConta(HWND a_w, int a_esta)
-	{
-		const auto diz = [&](Passo p, std::wstring c, std::wstring t) {
-			const auto n = new Noticia{ a_esta, std::move(c), std::move(t) };
-			if (!PostMessageW(a_w, WM_CONTA, p, reinterpret_cast<LPARAM>(n))) {
-				delete n;
-			}
-		};
-		const auto m = LeModelo();
-		const auto onde = U8(m.onde.host);
-		const auto manda = [&](const wchar_t* a_c, const std::string& a_b, std::string& a_r) {
-			a_r.clear();
-			return Pede(m.Em(a_c), L"POST", L"Content-Type: application/json\r\n", a_b, 15000, [&](int, std::string_view p) {
-				a_r += p;
-				return a_r.size() < 20000;
-			});
-		};
-		std::string r;
-		int c = manda(L"/connect", "{\"device\":" + json::Aspas(conta::Ate(U8(g_mod), 60)) + "}", r);
-		conta::Pedida p;
-		if (c != 200 || !conta::LePedida(r, m.Origem(), p)) {
-			return diz(kErro, {}, W(conta::Explica(c == 200 ? 500 : c, onde)));
-		}
-		diz(kCodigo, W(p.codigo), W(p.pagina));
-		for (const auto fim = GetTickCount64() + static_cast<std::uint64_t>(p.dura) * 1000; GetTickCount64() < fim;) {
-			Sleep(static_cast<DWORD>(p.espera) * 1000);
-			if (a_esta != g_tentativa) {
-				return;
-			}
-			c = manda(L"/connect/key", "{\"deviceCode\":" + json::Aspas(p.segredo) + "}", r);
-			json::Valor v;
-			if (c == 200 && json::Leitor(r).Le(v) && v["state"].texto == "connected") {
-				auto k = W(v["key"].texto);
-				const bool ok = conta::ChaveCerta(v["key"].texto) && GuardaChave(m, k);
-				SecureZeroMemory(k.data(), k.size() * sizeof(wchar_t));
-				SecureZeroMemory(r.data(), r.size());
-				if (!ok) {
-					return diz(kErro, {}, L"Windows could not save the connection.");
-				}
-				auto s = Saldo(m, c);
-				return diz(kLigada, {}, s.empty() ? W(conta::Explica(c, onde)) : s + L" You can close this window and play.");
-			}
-			if (c == 410 || c == 400) {
-				break;
-			}
-			// sem rede por um instante, ou cheio: o codigo ainda vale
-		}
-		diz(kErro, {}, W(conta::Explica(410, onde)));
-	}
-
-	void Estado(HWND a_w, const wchar_t* a_t)
-	{
-		SetWindowTextW(g_estado, a_t);
-		const bool tem = !LeChave(LeModelo()).empty();
-		EnableWindow(g_testar, tem);
-		EnableWindow(g_tirar, tem);
-		SendMessageW(g_campo, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(tem ? L"A key is saved. Paste a new one to replace it." : L"Paste your API key here"));
-		InvalidateRect(a_w, nullptr, TRUE);
-	}
-
-	LRESULT CALLBACK JanelaDaConta(HWND a_w, UINT a_m, WPARAM a_wp, LPARAM a_lp)
-	{
-		switch (a_m) {
-		case WM_COMMAND:
-			if (LOWORD(a_wp) == 1) {
-				const int esta = ++g_tentativa;
-				g_pagina.clear();
-				SetWindowTextW(g_codigo, L"");
-				ContaAgora(a_w, L"Asking for a code...");
-				std::thread(LigaConta, a_w, esta).detach();
-			} else if (LOWORD(a_wp) == 2) {
-				AbrePagina();
-			} else if (LOWORD(a_wp) == 3) {
-				++g_tentativa;
-				g_pagina.clear();
-				SetWindowTextW(g_codigo, L"");
-				CredDeleteW(LeModelo().Cofre().c_str(), CRED_TYPE_GENERIC, 0);
-				ContaAgora(a_w, L"Disconnected on this PC. To cancel it on your account too, open " + LeModelo().onde.host + L"/games.");
-			} else if (LOWORD(a_wp) == IDCANCEL) {
-				DestroyWindow(a_w);
-			}
-			return 0;
-		case WM_CONTA:
-			{
-				const std::unique_ptr<Noticia> n(reinterpret_cast<Noticia*>(a_lp));
-				if (n->tentativa != g_tentativa) {
-					return 0;
-				}
-				g_pagina = a_wp == kCodigo ? U8(n->texto) : std::string{};
-				SetWindowTextW(g_codigo, n->codigo.c_str());
-				ContaAgora(a_w, a_wp == kCodigo ? L"Check that the page shows this same code, then confirm it there. Waiting..." : n->texto);
-				if (a_wp == kCodigo) {
-					AbrePagina();
-				}
-				return 0;
-			}
-		case WM_CTLCOLORSTATIC:
-			SetBkMode(reinterpret_cast<HDC>(a_wp), TRANSPARENT);
-			return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_WINDOW));
-		case WM_DESTROY:
-			PostQuitMessage(0);
-			return 0;
-		default:
-			return DefWindowProcW(a_w, a_m, a_wp, a_lp);
-		}
-	}
-
-	LRESULT CALLBACK Janela(HWND a_w, UINT a_m, WPARAM a_wp, LPARAM a_lp)
-	{
-		switch (a_m) {
-		case WM_COMMAND:
-			if (LOWORD(a_wp) == 1) {
-				wchar_t b[512]{};
-				GetWindowTextW(g_campo, b, 512);
-				std::wstring k;
-				for (const wchar_t c : std::wstring_view(b)) {
-					if (c > L' ' && c < 0x7F) {
-						k += c;  // sem espacos nem quebras coladas junto
-					}
-				}
-				SecureZeroMemory(b, sizeof(b));
-				if (k.size() < 8) {
-					Estado(a_w, L"That does not look like an API key.");
-				} else {
-					const bool ok = GuardaChave(LeModelo(), k);
-					SetWindowTextW(g_campo, L"");
-					Estado(a_w, ok ? L"Saved in the Windows Credential Manager. Press Test to check it." : L"Windows could not save the key.");
-				}
-				SecureZeroMemory(k.data(), k.size() * sizeof(wchar_t));
-			} else if (LOWORD(a_wp) == 2) {
-				EnableWindow(g_testar, FALSE);
-				SetWindowTextW(g_estado, L"Testing...");
-				std::thread([a_w] {
-					const auto m = LeModelo();
-					const auto c = Pede(m.onde, L"POST", Cabecalhos(m), Pedido(m, R"({"role":"user","content":"Say OK."})", 8), 20000, [](int, std::string_view) { return true; });
-					PostMessageW(a_w, WM_TESTADO, 0, c);
-				}).detach();
-			} else if (LOWORD(a_wp) == 3) {
-				CredDeleteW(LeModelo().Cofre().c_str(), CRED_TYPE_GENERIC, 0);
-				Estado(a_w, L"Key removed from this PC.");
-			} else if (LOWORD(a_wp) == IDCANCEL) {
-				DestroyWindow(a_w);
-			}
-			return 0;
-		case WM_TESTADO:
-			Estado(a_w, a_lp == 200 ? L"It works. You can close this window and play." : W(Explica(static_cast<int>(a_lp))).c_str());
-			return 0;
-		case WM_CTLCOLORSTATIC:
-			SetBkMode(reinterpret_cast<HDC>(a_wp), TRANSPARENT);
-			return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_WINDOW));
-		case WM_DESTROY:
-			PostQuitMessage(0);
-			return 0;
-		default:
-			return DefWindowProcW(a_w, a_m, a_wp, a_lp);
-		}
-	}
-
-#include "janela_microfone.h"
-
-	int JanelaDaChave(HINSTANCE a_i)
-	{
-		SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
-		const int dpi = static_cast<int>(GetDpiForSystem());
-		const auto p = [dpi](int v) { return MulDiv(v, dpi, 96); };
-		WNDCLASSW c{};
-		const auto m = LeModelo();
-		c.lpfnWndProc = m.conta ? JanelaDaConta : Janela;
-		c.hInstance = a_i;
-		c.lpszClassName = L"AICompanionFrameworkKey";
-		c.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
-		c.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-		c.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-		RegisterClassW(&c);
-		RECT r{ 0, 0, p(460), p(230) };
-		constexpr DWORD ESTILO = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-		AdjustWindowRectExForDpi(&r, ESTILO, FALSE, 0, static_cast<UINT>(dpi));
-		const int lw = r.right - r.left, lh = r.bottom - r.top;
-		const auto w = CreateWindowW(c.lpszClassName, L"AI Companion", ESTILO, (GetSystemMetrics(SM_CXSCREEN) - lw) / 2, (GetSystemMetrics(SM_CYSCREEN) - lh) / 2, lw, lh, nullptr, nullptr, a_i, nullptr);
-		const auto fonte = CreateFontW(-p(14), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-		const auto forte = CreateFontW(-p(18), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-		const auto cria = [&](const wchar_t* a_c, const std::wstring& a_t, DWORD a_e, int x, int y, int l, int a, int a_id, HFONT a_f) {
-			const auto h = CreateWindowExW(a_c == std::wstring_view(L"EDIT") ? WS_EX_CLIENTEDGE : 0, a_c, a_t.c_str(), WS_CHILD | WS_VISIBLE | a_e, p(x), p(y), p(l), p(a), w, reinterpret_cast<HMENU>(static_cast<INT_PTR>(a_id)), a_i, nullptr);
-			SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(a_f), TRUE);
-			return h;
-		};
-		if (m.conta) {
-			const auto grande = CreateFontW(-p(26), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Consolas");
-			cria(L"STATIC", L"Connect your account", 0, 20, 16, 420, 26, 0, forte);
-			cria(L"STATIC", L"You confirm a code on " + m.onde.host + L", with your own account. This PC keeps only a connection you can cancel there at any time.", 0, 20, 46, 420, 42, 0, fonte);
-			g_codigo = cria(L"STATIC", L"", SS_CENTER, 20, 94, 420, 34, 0, grande);
-			g_salvar = cria(L"BUTTON", L"Connect", WS_TABSTOP | BS_DEFPUSHBUTTON, 20, 136, 130, 32, 1, fonte);
-			g_testar = cria(L"BUTTON", L"Open the page", WS_TABSTOP, 160, 136, 130, 32, 2, fonte);
-			g_tirar = cria(L"BUTTON", L"Disconnect", WS_TABSTOP, 300, 136, 130, 32, 3, fonte);
-			g_estado = cria(L"STATIC", L"", 0, 20, 178, 420, 44, 0, fonte);
-			const bool tem = !LeChave(m).empty();
-			ContaAgora(w, !m.certo ? L"This version cannot connect an account." : tem ? L"Checking..." : L"Not connected yet.");
-			EnableWindow(g_salvar, m.certo);
-			if (m.certo && tem) {
-				std::thread([w, m, esta = g_tentativa.load()] {
-					int k = 0;
-					auto s = Saldo(m, k);
-					const auto n = new Noticia{ esta, {}, s.empty() ? W(conta::Explica(k, U8(m.onde.host))) : s };
-					if (!PostMessageW(w, WM_CONTA, kLigada, reinterpret_cast<LPARAM>(n))) {
-						delete n;
-					}
-				}).detach();
-			}
-		} else {
-			cria(L"STATIC", L"AI model key", 0, 20, 16, 420, 26, 0, forte);
-			cria(L"STATIC", L"Key for " + m.onde.host + L". It stays in this PC's Windows Credential Manager and is sent only to that address.", 0, 20, 46, 420, 42, 0, fonte);
-			g_campo = cria(L"EDIT", L"", WS_TABSTOP | ES_PASSWORD | ES_AUTOHSCROLL, 20, 96, 420, 28, 10, fonte);
-			g_salvar = cria(L"BUTTON", L"Save", WS_TABSTOP | BS_DEFPUSHBUTTON, 20, 136, 110, 32, 1, fonte);
-			g_testar = cria(L"BUTTON", L"Test", WS_TABSTOP, 140, 136, 110, 32, 2, fonte);
-			g_tirar = cria(L"BUTTON", L"Remove", WS_TABSTOP, 260, 136, 110, 32, 3, fonte);
-			g_estado = cria(L"STATIC", L"", 0, 20, 182, 420, 40, 0, fonte);
-			Estado(w, m.PrecisaChave() ? L"" : L"This model runs on your PC and needs no key.");
-		}
-		// Aberta pelo botao do menu: por cima do jogo, senao ficaria escondida atras dele.
-		SetWindowPos(w, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-		SetForegroundWindow(w);
-		SetFocus(m.conta ? g_salvar : g_campo);
-		MSG g;
-		while (GetMessageW(&g, nullptr, 0, 0) > 0) {
-			if (!IsDialogMessageW(w, &g)) {
-				TranslateMessage(&g);
-				DispatchMessageW(&g);
-			}
-		}
-		return 0;
-	}
+#include "janela.h"
 }
 
 int WINAPI wWinMain(HINSTANCE a_i, HINSTANCE, PWSTR, int)
@@ -2398,24 +2319,9 @@ int WINAPI wWinMain(HINSTANCE a_i, HINSTANCE, PWSTR, int)
 	const auto registros = depois(L"/logs"), quemSao = depois(L"/characters");
 	g_registros = registros ? fs::path(registros) : g_pessoal;
 	g_quemSao = quemSao ? fs::path(quemSao) : g_pasta / "characters";
-	if (const auto url = depois(L"/key"), modelo = depois(L"/key", 2); url && modelo) {  // o servico escolhido no jogo
-		g_menu[L"Model.url"] = url;
-		g_menu[L"Model.model"] = modelo;
-		if (const auto nome = depois(L"/account")) {
-			g_menu[L"Model.kind"] = L"account";
-			g_mod = nome;
-		}
-	}
-	if (const auto s = depois(L"/settings")) {  // os do menu do jogo que valem para a janela, no formato da ligacao
-		for (auto& [k, v] : Linhas(U8(s))) {
-			g_menu[k] = std::move(v);
-		}
-	}
-	if (tem(L"/microphone")) {
-		return JanelaDoMicrofone(a_i);
-	}
 	if (const auto pid = depois(L"/run")) {
 		return Roda(static_cast<DWORD>(_wtoi(pid)));
 	}
-	return JanelaDaChave(a_i);
+	const auto secao = depois(L"/window"), ajustes = depois(L"/settings");  // os do menu do jogo, no formato da ligacao
+	return AbreJanela(a_i, std::wstring(secao ? secao : L"service") + L"\n" + (ajustes ? ajustes : L""));
 }
