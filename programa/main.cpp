@@ -62,6 +62,7 @@ namespace
 	fs::path g_pasta;    // a do programa
 	fs::path g_pessoal;  // /data: o que e so deste PC
 	fs::path g_quemSao;  // /characters: uma pasta por personagem, com profile.txt
+	fs::path g_motorJunto;  // o motor e a voz que o jogo trouxe
 	std::mutex g_logTrava;
 	std::ofstream g_log;
 
@@ -852,11 +853,20 @@ namespace
 		return nullptr;
 	}
 
+	// A pasta do jogador vale mais; na falta dela, o que veio junto com o programa. Cada arquivo e procurado sozinho.
+	std::wstring NoMotor(const wchar_t* a_arquivo)
+	{
+		std::error_code ec;
+		const auto meu = g_pessoal / "engine" / a_arquivo, junto = g_motorJunto / a_arquivo;
+		return (!fs::exists(meu, ec) && fs::exists(junto, ec) ? junto : meu).wstring();
+	}
+	std::wstring OndeMotor() { return Ini(L"Voice", L"engine", NoMotor(L"audiocpp_server.exe").c_str()); }
+	std::wstring OndeVoz() { return Ini(L"Voice", L"model", NoMotor(L"voice.gguf").c_str()); }
+
 	bool LigaVoz(bool a_poucos = true)
 	{
-		// O motor mora na pasta pessoal; so quem mexe no arquivo de ajustes muda isso.
-		auto motor = Ini(L"Voice", L"engine", (g_pessoal / "engine" / "audiocpp_server.exe").c_str());
-		auto modelo = Ini(L"Voice", L"model", (g_pessoal / "engine" / "voice.gguf").c_str());
+		auto motor = OndeMotor();
+		auto modelo = OndeVoz();
 		std::error_code ec;
 		if (!fs::exists(motor, ec) || !fs::exists(modelo, ec)) {
 			Log("voz: falta %s; so legenda", !fs::exists(motor, ec) ? "o motor" : "o modelo");
@@ -912,7 +922,7 @@ namespace
 	{
 		const auto quer = Ini(L"Microphone", L"engine", L"best");
 		const fs::path pasta = Ini(L"Microphone", L"models", (g_pessoal / "engine" / "speech").c_str());
-		const auto motor = Ini(L"Voice", L"engine", (g_pessoal / "engine" / "audiocpp_server.exe").c_str());
+		const auto motor = OndeMotor();
 		std::error_code ec;
 		if (quer == L"windows" || !fs::exists(motor, ec)) {
 			return {};
@@ -1359,7 +1369,7 @@ namespace
 	{
 		static const bool arquivos = [] {
 			std::error_code ec;
-			return fs::exists(Ini(L"Voice", L"engine", (g_pessoal / "engine" / "audiocpp_server.exe").c_str()), ec) && fs::exists(Ini(L"Voice", L"model", (g_pessoal / "engine" / "voice.gguf").c_str()), ec);
+			return fs::exists(OndeMotor(), ec) && fs::exists(OndeVoz(), ec);
 		}();
 		return arquivos && g_voz != 2 && !VozesDe(a_quem).lista.empty();
 	}
@@ -2319,6 +2329,8 @@ int WINAPI wWinMain(HINSTANCE a_i, HINSTANCE, PWSTR, int)
 	const auto registros = depois(L"/logs"), quemSao = depois(L"/characters");
 	g_registros = registros ? fs::path(registros) : g_pessoal;
 	g_quemSao = quemSao ? fs::path(quemSao) : g_pasta / "characters";
+	const auto motorJunto = depois(L"/engine");
+	g_motorJunto = motorJunto ? fs::path(motorJunto) : g_pasta / "engine";
 	if (const auto pid = depois(L"/run")) {
 		return Roda(static_cast<DWORD>(_wtoi(pid)));
 	}

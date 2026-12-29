@@ -8,7 +8,7 @@ You do not have to use code from this repository to speak it. `comum/protocolo.h
 
 The game starts the program and keeps it open while it runs:
 
-    AICompanionFramework.exe /run <pid> /data <folder> /logs <folder> /characters <folder>
+    AICompanionFramework.exe /run <pid> /data <folder> /logs <folder> /characters <folder> /engine <folder>
 
 | Argument | What it is | If left out |
 |---|---|---|
@@ -16,6 +16,7 @@ The game starts the program and keeps it open while it runs:
 | `/data` | The player's folder: `memory`, `voices`, `engine` and `settings.ini`. | `%LOCALAPPDATA%\AICompanionFramework` |
 | `/logs` | Where the log and the cost record go. | the data folder |
 | `/characters` | One folder per character, each with a `profile.txt`. | `characters` beside the program |
+| `/engine` | The voice engine and the voice the game brought: `audiocpp_server.exe` and `voice.gguf`. Files in the player's own `engine` folder are used first. `/window` takes it too. | `engine` beside the program |
 
 `AICompanionFramework.exe /window <section> /data <folder> /settings "<setting=value, one per line>"` opens the window of the program at one section. If it is already open, it only changes section, so there is never a second one.
 

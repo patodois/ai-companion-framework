@@ -1,6 +1,6 @@
 # The voice and the ears: which models, and how to change them
 
-No model comes with this program. Both are optional: without a voice the character speaks in subtitles, and without speech recognition the player types.
+This repository holds no model. Both are optional: without a voice the character speaks in subtitles, and without speech recognition the player types.
 
 Everything goes in the `engine` folder, inside the player's folder. That is `%LOCALAPPDATA%\AICompanionFramework`, unless the game chose another one: see `/data` in [PROTOCOL.md](PROTOCOL.md).
 
@@ -8,13 +8,25 @@ Everything goes in the `engine` folder, inside the player's folder. That is `%LO
     engine\voice.gguf              the voice
     engine\speech\                 speech recognition, one or more .gguf files
 
+A game can also bring the engine and the voice, in a folder `engine` beside the program or in the one it names with `/engine`. What is in the player's folder is used first.
+
 ## The engine
 
 Download [audio.cpp](https://github.com/0xShug0/audio.cpp/releases) for Windows. The `vulkan` zip works on AMD, NVIDIA and Intel cards. Unzip all of it into `engine`.
 
 ## The voice
 
-Download [Audio8 TTS Realistic 0.6B](https://huggingface.co/audio-cpp/Audio8-TTS-Realistic-0.6b-GGUF), the file that ends in `q8_0.gguf` (1.4 GB, Apache 2.0), and rename it to `voice.gguf`. It speaks English best. It copies the recordings in the character's voice folder, and nothing is uploaded.
+**The approved model**, the one this program was tuned and tested with:
+
+| | |
+|---|---|
+| Model | [Audio8 TTS Realistic 0.6B](https://huggingface.co/audio-cpp/Audio8-TTS-Realistic-0.6b-GGUF), made by [Edge0](https://huggingface.co/Edge0/Audio8-TTS-Realistic-0.6b) |
+| File | [`audio8-tts-realistic-0.6b-q8_0.gguf`](https://huggingface.co/audio-cpp/Audio8-TTS-Realistic-0.6b-GGUF/blob/main/audio8-tts-realistic-0.6b-q8_0.gguf), 1.4 GB |
+| License | Apache 2.0 |
+| SHA-256 | `e8a2402b50341b12316f94e78afd8b69d38010c5d3ba3878d64ca8f9ea90a930` |
+| Engine | [audio.cpp 0.9.9](https://github.com/0xShug0/audio.cpp/releases/tag/v0.9.9), the Windows `vulkan` zip |
+
+Download the file and rename it to `voice.gguf`. It speaks English best. It copies the recordings in the character's voice folder, and nothing is uploaded.
 
 **To use another one**, write it in `settings.ini`, in the player's folder:
 
