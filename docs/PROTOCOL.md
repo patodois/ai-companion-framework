@@ -91,7 +91,7 @@ Keys for this message. All are optional, and without them the framework speaks o
 | 6 | Remark | what just happened, then byte `1F`, then the line your game would have said (may be empty) | the size of the recording, a line break, the recording as WAV (size `0` for none), then the same as a line |
 | 7 | Picture | `width height` | the pixels, blue, green, red, from the top, without padding; empty = no picture |
 | 2 | Forget | | the player loaded another save: stop what is going on |
-| 5 | Microphone | `1` start, `0` done speaking, `x` cancel; `id` is the number of this recording | names that may be spoken, one per line. `Name = word, two words` lists what sounds like the name and must never be turned into it |
+| 5 | Microphone | `1` record one line, `0` done speaking, `x` cancel; `2` stay open and send every line heard, `-` cover the ears, `+` uncover them; `id` is the number of this recording | names that may be spoken, one per line. `Name = word, two words` lists what sounds like the name and must never be turned into it. With `2`, the first line says who can be called, as in `Ann, Bob/Bop`: after a slash, how the name tends to be misheard. Lines that name nobody come back as an empty Dictation. An empty first line sends everything |
 
 ### A line
 

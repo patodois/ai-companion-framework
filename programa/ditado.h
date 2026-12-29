@@ -84,6 +84,14 @@ namespace ditado
 		bool Falou() const { return falou; }
 		float Calado() const { return static_cast<float>(n - (falou ? fim : 0)) * 0.02F; }  // segundos
 		int Nivel() const { return nivel; }
+		// Em passos de 20 ms, desde que este objeto existe.
+		std::size_t Comeco() const { return comeco; }
+		std::size_t Fim() const { return fim; }
+		void Recomeca()  // a proxima frase; o barulho de fundo ja aprendido fica
+		{
+			falou = false;
+			seguidos = 0;
+		}
 		// So a parte com voz, com um respiro dos dois lados.
 		std::vector<std::int16_t> Corta(const std::vector<std::int16_t>& a_s) const
 		{
@@ -402,33 +410,23 @@ namespace ditado
 		                        L"Good volume.";
 	}
 
-	// Grava do microfone a_entrada enquanto a_segura for verdade, ou ate a pessoa se calar. a_tem falso = nao ha microfone, ou o Windows negou.
-	// a_nivel: dez vezes por segundo, o volume da voz.
-	template <class F>
-	std::vector<std::int16_t> Grava(const std::atomic<bool>& a_segura, bool& a_tem, const Escuta& a_e, Voz& a_voz, F&& a_nivel, UINT a_entrada, const std::vector<std::int16_t>* a_prova = nullptr)
+	// Abre o microfone a_entrada e entrega o som de 100 em 100 ms enquanto a_segue disser que sim. O resto, menor, vem no fim.
+	// Falso = nao ha microfone, ou o Windows negou. a_prova: um arquivo no lugar dele, seguido de silencio.
+	template <class S, class R>
+	bool Capta(UINT a_entrada, const std::vector<std::int16_t>* a_prova, S&& a_segue, R&& a_recebe)
 	{
-		std::vector<std::int16_t> r;
-		const auto maximo = static_cast<std::size_t>(std::clamp(a_e.maximo, 3.0F, 60.0F) * TAXA);
-		std::size_t ouvi = 0;
-		const auto mede = [&] {
-			int alto = 0;
-			for (; ouvi + PASSO <= r.size(); ouvi += PASSO) {
-				a_voz.Ouve(r.data() + ouvi, PASSO);
-				alto = std::max(alto, a_voz.Nivel());
-			}
-			a_nivel(alto);
-		};
-		a_tem = a_prova != nullptr;
-		while (a_prova && a_segura && r.size() < maximo && !Chega(a_voz, a_e)) {
-			Sleep(100);
-			for (int i = 0; i < TAXA / 10; ++i) {
-				r.push_back(r.size() < a_prova->size() ? (*a_prova)[r.size()] : static_cast<std::int16_t>(0));
-			}
-			mede();
-		}
 		if (a_prova) {
-			return r;
+			std::vector<std::int16_t> b(TAXA / 10);
+			for (std::size_t k = 0; a_segue();) {
+				Sleep(100);
+				for (auto& x : b) {
+					x = k < a_prova->size() ? (*a_prova)[k++] : static_cast<std::int16_t>(0);
+				}
+				a_recebe(b.data(), b.size(), false);
+			}
+			return true;
 		}
+		bool tem = false;
 		const auto ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 		WAVEFORMATEX f{ WAVE_FORMAT_PCM, 1, TAXA, TAXA * 2, 2, 16, 0 };
 		HWAVEIN h = nullptr;
@@ -442,29 +440,19 @@ namespace ditado
 				waveInPrepareHeader(h, &c[i], sizeof(WAVEHDR));
 				waveInAddBuffer(h, &c[i], sizeof(WAVEHDR));
 			}
-			a_tem = waveInStart(h) == MMSYSERR_NOERROR;
-			const auto pega = [&](int i, bool a_volta) {
-				r.insert(r.end(), b[i].begin(), b[i].begin() + c[i].dwBytesRecorded / 2);
-				if (a_volta) {
-					c[i].dwBytesRecorded = 0;
-					waveInAddBuffer(h, &c[i], sizeof(WAVEHDR));
-				}
-			};
+			tem = waveInStart(h) == MMSYSERR_NOERROR;
 			int vez = 0;
-			while (a_tem && a_segura && r.size() < maximo && !Chega(a_voz, a_e)) {
+			while (tem && a_segue()) {
 				WaitForSingleObject(ev, 100);
-				bool veio = false;
 				for (; c[vez].dwFlags & WHDR_DONE; vez = (vez + 1) % 4) {
-					pega(vez, true);
-					veio = true;
-				}
-				if (veio) {
-					mede();
+					a_recebe(b[vez].data(), static_cast<std::size_t>(c[vez].dwBytesRecorded / 2), false);
+					c[vez].dwBytesRecorded = 0;
+					waveInAddBuffer(h, &c[vez], sizeof(WAVEHDR));
 				}
 			}
 			waveInReset(h);  // devolve o que ja estava gravado pela metade
-			for (int k = 0; a_tem && k < 4; ++k, vez = (vez + 1) % 4) {
-				pega(vez, false);
+			for (int k = 0; tem && k < 4; ++k, vez = (vez + 1) % 4) {
+				a_recebe(b[vez].data(), static_cast<std::size_t>(c[vez].dwBytesRecorded / 2), true);
 			}
 			for (auto& x : c) {
 				waveInUnprepareHeader(h, &x, sizeof(x));
@@ -472,6 +460,142 @@ namespace ditado
 			waveInClose(h);
 		}
 		CloseHandle(ev);
+		return tem;
+	}
+
+	// Uma fala: grava enquanto a_segura for verdade, ou ate a pessoa se calar. a_tem falso = sem microfone.
+	// a_nivel: dez vezes por segundo, o volume da voz.
+	template <class F>
+	std::vector<std::int16_t> Grava(const std::atomic<bool>& a_segura, bool& a_tem, const Escuta& a_e, Voz& a_voz, F&& a_nivel, UINT a_entrada, const std::vector<std::int16_t>* a_prova = nullptr)
+	{
+		std::vector<std::int16_t> r;
+		const auto maximo = static_cast<std::size_t>(std::clamp(a_e.maximo, 3.0F, 60.0F) * TAXA);
+		std::size_t ouvi = 0;
+		a_tem = Capta(a_entrada, a_prova, [&] { return a_segura && r.size() < maximo && !Chega(a_voz, a_e); }, [&](const std::int16_t* a_p, std::size_t a_n, bool a_fim) {
+			r.insert(r.end(), a_p, a_p + a_n);
+			if (a_fim) {
+				return;
+			}
+			int alto = 0;
+			for (; ouvi + PASSO <= r.size(); ouvi += PASSO) {
+				a_voz.Ouve(r.data() + ouvi, PASSO);
+				alto = std::max(alto, a_voz.Nivel());
+			}
+			a_nivel(alto);
+		});
 		return r;
+	}
+
+	// O microfone que fica aberto: corta o som em frases e entrega cada uma. O que nao passa do volume de uma voz se perde aqui mesmo.
+	class Vela
+	{
+	public:
+		Vela(const Escuta& a_e) :
+			voz(a_e.sensivel), silencio(a_e.silencio > 0 ? std::clamp(a_e.silencio, 0.4F, 5.0F) : 1.0F), maximo(std::clamp(a_e.maximo, 3.0F, 20.0F))
+		{}
+		// O som que chegou. Devolve a frase que acabou de terminar, ou nada.
+		std::vector<std::int16_t> Ouve(const std::int16_t* a_p, std::size_t a_n, bool a_surdo)
+		{
+			std::vector<std::int16_t> frase;
+			som.insert(som.end(), a_p, a_p + a_n);
+			nivel = 0;
+			for (; ouvi + PASSO <= som.size(); ouvi += PASSO) {
+				voz.Ouve(som.data() + ouvi, PASSO);
+				++n;
+				if (a_surdo) {
+					voz.Recomeca();
+				}
+				nivel = voz.Falou() ? std::max(nivel, std::max(voz.Nivel(), 1)) : nivel;
+				if (voz.Falou() && (voz.Calado() >= silencio || static_cast<float>(n - voz.Comeco()) * 0.02F >= maximo)) {
+					if (voz.Fim() - voz.Comeco() >= 12) {  // um quarto de segundo: menos que isso nao e palavra
+						const auto de = std::max(voz.Comeco(), tirei + 15) - 15 - tirei, ate = voz.Fim() + 20 - tirei;
+						frase.assign(som.begin() + static_cast<std::ptrdiff_t>(de * PASSO), som.begin() + static_cast<std::ptrdiff_t>(std::min(ate * PASSO, ouvi + PASSO)));
+					}
+					voz.Recomeca();
+					nivel = 0;
+				}
+			}
+			// Fora de uma frase, so o ultimo meio segundo fica na memoria.
+			if (constexpr std::size_t GUARDA = 25; !voz.Falou() && ouvi / PASSO > GUARDA) {
+				const auto k = ouvi / PASSO - GUARDA;
+				som.erase(som.begin(), som.begin() + static_cast<std::ptrdiff_t>(k * PASSO));
+				ouvi -= k * PASSO;
+				tirei += k;
+			}
+			return frase;
+		}
+		int Nivel() const { return nivel; }  // 0 = ninguem esta falando
+		std::size_t Guardado() const { return som.size(); }
+
+	private:
+		Voz voz;
+		std::vector<std::int16_t> som;
+		std::size_t ouvi{ 0 }, tirei{ 0 }, n{ 0 };  // em som; passos ja jogados fora; passos ao todo
+		float silencio, maximo;
+		int nivel{ 0 };
+	};
+
+	// Chamaram algum deles? a_quem: "Hawthorne, Tessa/Tesser": depois da barra, como o reconhecedor costuma ouvir o nome.
+	// Devolve a frase, com o nome escrito certo; vazio = nao era com eles.
+	inline std::string Chamou(const std::string& a_t, const std::string& a_quem)
+	{
+		const auto so = [](std::string_view a_s) {
+			std::string r;
+			for (const char c : a_s) {
+				if (const auto u = static_cast<unsigned char>(c); u >= 0x80 || (u >= 'a' && u <= 'z') || (u >= '0' && u <= '9')) {
+					r += c;
+				} else if (u >= 'A' && u <= 'Z') {
+					r += static_cast<char>(c + 32);
+				}
+			}
+			return r;
+		};
+		const auto corta = [](const std::string& a_s, char a_c) {
+			std::vector<std::string> v;
+			std::istringstream f(a_s);
+			for (std::string x; a_c == ' ' ? static_cast<bool>(f >> x) : static_cast<bool>(std::getline(f, x, a_c));) {
+				v.push_back(x);
+			}
+			return v;
+		};
+		auto p = corta(a_t, ' ');
+		bool chamou = false;
+		for (const auto& um : corta(a_quem, ',')) {
+			const auto formas = corta(um, '/');
+			for (std::size_t f = 0; f < formas.size(); ++f) {
+				std::vector<std::string> alvo;
+				for (const auto& x : corta(formas[f], ' ')) {
+					if (auto s = so(x); !s.empty()) {
+						alvo.push_back(std::move(s));
+					}
+				}
+				for (std::size_t i = 0; !alvo.empty() && i + alvo.size() <= p.size(); ++i) {
+					bool igual = true;
+					std::string fim;
+					for (std::size_t k = 0; igual && k < alvo.size(); ++k) {
+						const auto s = so(p[i + k]);
+						igual = s == alvo[k];
+						if (!igual && k + 1 == alvo.size() && s == alvo[k] + "s") {
+							igual = true;
+							fim = p[i + k].find('\'') != std::string::npos ? "'s" : "s";
+						}
+					}
+					if (!igual) {
+						continue;
+					}
+					chamou = true;
+					if (f) {
+						const auto ponto = Ponto(p[i + alvo.size() - 1]);
+						p[i] = SoNome(formas[0]) + fim + ponto;
+						p.erase(p.begin() + static_cast<std::ptrdiff_t>(i) + 1, p.begin() + static_cast<std::ptrdiff_t>(i + alvo.size()));
+					}
+				}
+			}
+		}
+		std::string r;
+		for (const auto& x : p) {
+			r += (r.empty() ? "" : " ") + x;
+		}
+		return chamou ? r : std::string{};
 	}
 }

@@ -52,6 +52,8 @@ The game can send the names of its world with each recording. Words that come ou
 
 **To change between them**, the game sends `Microphone.engine`. `best` takes the first of the table that is in the folder and knows the player's language. `windows` uses the one that comes with Windows, which makes far more mistakes.
 
+**To give speech recognition an engine of its own**, put another `audiocpp_server.exe`, with its files, in `engine\speech`, or write its path in `settings.ini`, under `[Microphone]`, as `runtime=`. The voice keeps the one it has.
+
 **To use any other model of audio.cpp**, write it in `settings.ini`. It is used instead of the others, whatever the game asked for:
 
     [Microphone]

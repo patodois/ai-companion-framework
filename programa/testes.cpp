@@ -43,6 +43,24 @@ int main()
 		OK(ditado::Nomes("He warded the door, war dear.", m) == "He warded the door, war dear." && ditado::Nomes("The wardenz ran", m) == "The Wardens ran" && ditado::Nomes("a wardar", m) == "a Warder");
 		OK(ditado::Nomes("Hadsworth's and Badsworths, two bandits.", n) == "Hadsworth's and Hadsworths, two Bandits.");
 		OK(ditado::ListaDeNomes(m, 9) == "Warder, Wardens, Lantern Hills, Timber Wolf" && ditado::ListaDeNomes(m, 1) == "Warder" && ditado::ListaDeNomes("", 9).empty());
+		{
+			const std::string q = "Hadsworth, Tessa/Tesser/Tess her, Old Tom";
+			OK(ditado::Chamou("Hadsworth, wait here.", q) == "Hadsworth, wait here." && ditado::Chamou("Wait for old Tom!", q) == "Wait for old Tom!");
+			OK(ditado::Chamou("Hey, tesser, look.", q) == "Hey, Tessa, look." && ditado::Chamou("Ask Tess her, now", q) == "Ask Tessa, now" && ditado::Chamou("It is Hadsworth's hat", q) == "It is Hadsworth's hat");
+			OK(ditado::Chamou("Wait here, Tom.", q).empty() && ditado::Chamou("", q).empty() && ditado::Chamou("Hadsworth", "").empty());
+			// Silencio, frase, silencio, frase, um estalo; ouvido tapado no fim.
+			std::vector<std::int16_t> som;
+			const auto poe = [&](double a_s, int a_alto) { for (int i = 0; i < static_cast<int>(a_s * ditado::TAXA); ++i) som.push_back(static_cast<std::int16_t>(a_alto * std::sin(i * 0.12) + (i * 7919 % 41) - 20)); };
+			poe(4, 0); poe(1.2, 6000); poe(2, 0); poe(0.7, 5000); poe(1.5, 0); poe(0.06, 9000); poe(2, 0); poe(1, 6000); poe(2, 0);
+			ditado::Vela v(ditado::Escuta{ 1.0F, 8.0F, 30.0F, 5.0F });
+			std::vector<double> foi; std::size_t cheio = 0; int alto = 0;
+			for (std::size_t i = 0; i + 1600 <= som.size(); i += 1600) {
+				const auto f = v.Ouve(som.data() + i, 1600, i > 16000 * 11);
+				if (!f.empty()) foi.push_back(static_cast<double>(f.size()) / ditado::TAXA);
+				cheio = std::max(cheio, v.Guardado()); alto = std::max(alto, v.Nivel());
+			}
+			OK(foi.size() == 2 && foi[0] > 1.3 && foi[0] < 2.1 && foi[1] > 0.8 && foi[1] < 1.6 && alto > 20 && v.Nivel() == 0 && v.Guardado() < 16000 && cheio < 16000 * 4);
+		}
 		OK(ditado::Curto("Brazilian Portuguese") == "pt" && ditado::Curto("").empty());
 		{
 			// fala de mentira: um tom de 150 Hz que treme, com barulho de fundo por baixo

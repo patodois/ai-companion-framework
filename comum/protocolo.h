@@ -43,7 +43,7 @@ namespace canal
 		kEsquece = 2,    // ida: outra partida, ou outro ponto dela, foi carregada
 		kPrepara = 3,    // ida: texto = id do personagem com quem o jogador vai falar; liga a voz dele enquanto o jogador escreve
 		kAjustes = 4,    // ida: texto = linhas chave=valor do que o jogador escolheu; vale ate a proxima
-		kMicrofone = 5,  // ida: id = numero da escuta; texto = 1 comeca, 0 ja falei, x desisti; extra = nomes que podem aparecer na fala, um por linha
+		kMicrofone = 5,  // ida: id = numero da escuta; texto = 1 uma fala, 2 fica aberto, - e + tapa e destapa os ouvidos do aberto, 0 ja falei, x fecha; extra = nomes que podem aparecer na fala, um por linha (no 2, a primeira linha diz quem chamar)
 		kComentario = 6, // ida: texto = o que acabou de acontecer \x1F a frase que o jogo diria; extra = tamanho da gravacao \n a gravacao (WAV), e o mesmo de kLinha
 		kVista = 7,      // ida: o que o personagem viu; texto = "largura altura", extra = BGR sem sobra (vazio = nao deu)
 		kFala = 11,      // volta: texto = legenda; extra = arquivo WAV inteiro, 16 bits, um canal (vazio = so legenda)

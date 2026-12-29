@@ -974,8 +974,10 @@ namespace
 	{
 		const auto quer = Ini(L"Microphone", L"engine", L"best");
 		const fs::path pasta = Ini(L"Microphone", L"models", (g_pessoal / "engine" / "speech").c_str());
-		const auto motor = OndeMotor();
 		std::error_code ec;
+		// Um motor so para a transcricao, se houver um na pasta dos modelos dela; se nao, o mesmo da voz.
+		const auto dele = Ini(L"Microphone", L"runtime", (pasta / L"audiocpp_server.exe").c_str());
+		const auto motor = fs::exists(dele, ec) ? dele : OndeMotor();
 		if (quer == L"windows" || !fs::exists(motor, ec)) {
 			return {};
 		}
@@ -1227,12 +1229,72 @@ namespace
 		a_erro = o.ok ? "" : "No speech recognition is installed for this language.";
 		return "o Windows";
 	}
+	// O microfone que o jogador deixou aberto. Cada frase e escrita neste PC; sem o nome de quem ele pode chamar, e esquecida aqui.
+	// A primeira linha de a_nomes diz quem e; vazia = toda frase vale.
+	void FicaOuvindo(std::uint32_t a_id, const std::atomic<bool>& a_segura, const std::atomic<bool>& a_surdo, const std::string& a_nomes)
+	{
+		const auto corte = std::min(a_nomes.find('\n'), a_nomes.size());
+		const auto quem = a_nomes.substr(0, corte), nomes = a_nomes.substr(std::min(corte + 1, a_nomes.size()));
+		const auto lingua = ditado::Curto(U8(Ini(L"Model", L"language", L"")));
+		const auto escriba = QualEscriba(lingua);
+		if (escriba.modelo.empty() || !LigaEscriba(escriba)) {
+			return Volta(canal::kDitado, a_id, {}, "Listening without the button needs a speech model. See the mod's page.");
+		}
+		Fila<std::vector<std::int16_t>> frases;
+		int ouvi = 0, valeram = 0;
+		std::thread escreve([&] {
+			for (;;) {
+				const auto f = frases.Tira();
+				if (f.empty()) {
+					return;
+				}
+				std::string texto;
+				if (a_segura && !a_surdo && EscreveLocal(escriba, f, lingua, nomes, texto)) {
+					texto = ditado::Nomes(texto, nomes);
+					texto = quem.empty() ? texto : ditado::Chamou(texto, quem);
+				}
+				texto = a_segura && !a_surdo ? texto : "";
+				++ouvi;
+				valeram += !texto.empty();
+				Volta(canal::kDitado, a_id, texto);  // vazio = nao era nada: o jogo so apaga o aviso
+			}
+		});
+		Log("microfone aberto: %s", quem.empty() ? "ouve tudo" : "espera o nome");
+		const auto prova = ArquivoDeProva();
+		ditado::Vela vela(ComoOuvir());
+		int antes = 0;
+		const bool tem = ditado::Capta(prova ? WAVE_MAPPER : Entrada(), prova ? &prova->amostras : nullptr, [&] { return a_segura.load(); }, [&](const std::int16_t* a_p, std::size_t a_n, bool a_fim) {
+			if (a_fim) {
+				return;
+			}
+			auto f = vela.Ouve(a_p, a_n, a_surdo);
+			if (const auto n = vela.Nivel(); n || antes) {  // calado, o jogo nao precisa saber de nada
+				antes = n;
+				Volta(canal::kNivel, a_id, std::to_string(n));
+			}
+			if (!f.empty() && !frases.Tem()) {  // se ja ha uma na espera, o PC nao esta dando conta
+				Volta(canal::kNivel, a_id, "-");
+				frases.Poe(std::move(f));
+			}
+		});
+		frases.Poe({});
+		escreve.join();
+		Log("microfone fechado: %d frases, %d valeram", ouvi, valeram);
+		if (!tem) {
+			Volta(canal::kDitado, a_id, {}, "No microphone found.");
+		}
+	}
 	void Microfone(std::uint32_t a_id, const std::string& a_ordem, const std::string& a_nomes)
 	{
 		static std::mutex uma;  // uma escuta de cada vez: a nova espera a anterior terminar de escrever
 		static std::atomic<std::uint32_t> vale{ 0 };
 		static auto segura = std::make_shared<std::atomic<bool>>(false);
-		if (a_ordem != "1") {
+		static std::atomic<bool> surdo{ false };  // enquanto o companion fala: a voz dele nas caixas de som nao e um pedido
+		if (a_ordem == "-" || a_ordem == "+") {
+			surdo = vale == a_id ? a_ordem == "-" : surdo.load();
+			return;
+		}
+		if (a_ordem != "1" && a_ordem != "2") {
 			if (vale == a_id) {  // de uma escuta antiga ja nao vale nada
 				*segura = false;
 				vale = a_ordem == "x" ? 0 : a_id;
@@ -1245,6 +1307,16 @@ namespace
 		}
 		vale = a_id;
 		segura = std::make_shared<std::atomic<bool>>(true);
+		if (a_ordem == "2") {
+			surdo = false;
+			std::thread([a_id, s = segura, nomes = a_nomes] {
+				std::scoped_lock l(uma);
+				if (vale == a_id) {
+					FicaOuvindo(a_id, *s, surdo, nomes);
+				}
+			}).detach();
+			return;
+		}
 		std::thread([a_id, s = segura, nomes = a_nomes] {
 			std::scoped_lock l(uma);
 			if (vale != a_id) {
