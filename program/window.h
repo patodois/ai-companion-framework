@@ -1,12 +1,12 @@
-// The only window of the program. Two tabs: the AI service (key, ChatGPT plan and account, one below the other) and the microphone. Included inside the namespace of main.cpp.
+// The only window of the program. Two tabs: the AI service (key and ChatGPT plan, one below the other) and the microphone. Included inside the namespace of main.cpp.
 // The game asks for a section (/window). If the window is already open, it only changes section: there are never two.
 #include <dwmapi.h>
 #include <uxtheme.h>
 #pragma comment(lib, "dwmapi")
 #pragma comment(lib, "uxtheme")
 
-	enum SectionOf { kKey, kPlan, kAccount, kMicrophone, kSections };
-	constexpr const wchar_t* NAMES[kSections]{ L"API key", L"ChatGPT plan", L"Account", L"Microphone" };
+	enum SectionOf { kKey, kPlan, kMicrophone, kSections };
+	constexpr const wchar_t* NAMES[kSections]{ L"API key", L"ChatGPT plan", L"Microphone" };
 	// A tab carries the number of the first section in it.
 	constexpr SectionOf TabOf(int a_s) { return a_s == kMicrophone ? kMicrophone : kKey; }
 	constexpr bool IsTab(int a_s) { return TabOf(a_s) == a_s; }
@@ -21,7 +21,7 @@
 
 	struct Part
 	{
-		HWND name{}, explain{}, field{}, code{}, one{}, two{}, three{}, stateOf{};
+		HWND name{}, explain{}, field{}, one{}, two{}, three{}, stateOf{};
 		std::vector<HWND> everyone;
 	} g_part[kSections];
 	std::vector<HWND> g_welcomed;  // in place of the AI service, once, after the first sign-in
@@ -115,22 +115,19 @@
 		return 0;
 	}
 
-	enum Step { kCode, kPoweredOn, kErrorText, kWaiting, kFirstOne };
+	enum Step { kPoweredOn, kErrorText, kWaiting, kFirstOne };
 	struct News  // from the network thread to the window
 	{
 		SectionOf sectionOf;
 		int attempt;
-		std::wstring code, text;
+		std::wstring text;
 	};
 	std::atomic<int> g_attempt[kSections];
-	std::string g_page;
 
 	// Each section talks about its own service, whichever is chosen in the game.
 	bool Chosen(const wchar_t* a_kind) { return IniValue(L"Model", L"kind", L"chat") == a_kind; }
-	bool UsesKey() { return !Chosen(L"account") && !Chosen(L"chatgpt"); }
-	Model OfPlan() { return Chosen(L"chatgpt") ? ReadModel() : BuildModel(false, true, chatgpt::API, "auto"); }
-	Model OfAccount() { return BuildModel(true, false, IniValue(L"Account", L"url", L""), ""); }
-	bool HasSection(SectionOf a_s) { return a_s != kAccount || !IniValue(L"Account", L"url", L"").empty(); }
+	bool UsesKey() { return !Chosen(L"chatgpt"); }
+	Model OfPlan() { return Chosen(L"chatgpt") ? ReadModel() : BuildModel(true, chatgpt::API, "auto"); }
 
 	void WriteDown(HWND a_h, const std::wstring& a_t)
 	{
@@ -194,98 +191,7 @@
 		}).detach();
 	}
 
-	// ------------------------------------------------------------ the account: shows a code, opens the page where the player confirms it, and waits
-	void AccountNow(const std::wstring& a_t)
-	{
-		const auto& p = g_part[kAccount];
-		const auto m = OfAccount();
-		const bool has = m.right && Enabled(m);
-		WriteDown(p.explain, IniValue(L"Account", L"about", (L"You confirm a code on " + m.where.host + L", with your own account. This PC keeps only a connection you can cancel there at any time.").c_str()));
-		SetWindowTextW(p.one, has ? L"Connect again" : L"Connect");
-		TurnOn(p.one, m.right);
-		TurnOn(p.two, !g_page.empty());
-		TurnOn(p.three, has);
-		Say(kAccount, a_t);
-	}
 	bool OpenBrowser() { return IniValue(L"Key", L"openPage", L"1") == L"1"; }
-	void OpenWebPage()
-	{
-		if (!g_page.empty() && OpenBrowser()) {
-			ShellExecuteW(nullptr, L"open", W(g_page).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-		}
-	}
-	std::wstring Balance(const Model& a_m, int& a_code)
-	{
-		account::Quota c;
-		if (!CheckQuota(a_m, c, &a_code)) {
-			return {};
-		}
-		return L"Connected. " + std::to_wstring(c.Remains()) + L" of " + std::to_wstring(c.total) + L" replies left" + (c.renew.empty() ? L"." : L". They renew on " + W(c.renew) + L".");
-	}
-	void ConnectAccount(HWND a_w, int a_isThere)
-	{
-		const auto say = [&](Step p, std::wstring c, std::wstring t) {
-			const auto n = new News{ kAccount, a_isThere, std::move(c), std::move(t) };
-			if (!PostMessageW(a_w, WM_NEWS, p, reinterpret_cast<LPARAM>(n))) {
-				delete n;
-			}
-		};
-		const auto m = OfAccount();
-		const auto where = U8(m.where.host);
-		const auto sendTo = [&](const wchar_t* a_c, const std::string& a_b, std::string& a_r) {
-			a_r.clear();
-			return Ask(m.In(a_c), L"POST", L"Content-Type: application/json\r\n", a_b, 15000, [&](int, std::string_view p) {
-				a_r += p;
-				return a_r.size() < 20000;
-			});
-		};
-		std::string r;
-		int c = sendTo(L"/connect", "{\"device\":" + json::Quotes(account::Until(U8(IniValue(L"Account", L"device", L"AI Companion Framework")), 60)) + "}", r);
-		account::Requested p;
-		if (c != 200 || !account::ReadRequested(r, m.Source(), p)) {
-			return say(kErrorText, {}, W(account::Explain(c == 200 ? 500 : c, where)));
-		}
-		say(kCode, W(p.code), W(p.page));
-		for (const auto finishAt = GetTickCount64() + static_cast<std::uint64_t>(p.lasts) * 1000; GetTickCount64() < finishAt;) {
-			Sleep(static_cast<DWORD>(p.waiting) * 1000);
-			if (a_isThere != g_attempt[kAccount]) {
-				return;
-			}
-			c = sendTo(L"/connect/key", "{\"deviceCode\":" + json::Quotes(p.secret) + "}", r);
-			json::ValueOf v;
-			if (c == 200 && json::Reader(r).Read(v) && v["state"].text == "connected") {
-				auto k = W(v["key"].text);
-				const bool ok = account::ValidKey(v["key"].text) && StoreKey(m, k);
-				SecureZeroMemory(k.data(), k.size() * sizeof(wchar_t));
-				SecureZeroMemory(r.data(), r.size());
-				if (!ok) {
-					return say(kErrorText, {}, L"Windows could not save the connection.");
-				}
-				auto s = Balance(m, c);
-				return say(kPoweredOn, {}, s.empty() ? W(account::Explain(c, where)) : s + L" You can close this window and play.");
-			}
-			if (c == 410 || c == 400) {
-				break;
-			}
-			// no network for a moment, or full: the code is still valid
-		}
-		say(kErrorText, {}, W(account::Explain(410, where)));
-	}
-
-	void DisconnectAccount(HWND a_w, int a_isThere)
-	{
-		const auto m = OfAccount();
-		std::wstring h;
-		int c = 0;
-		Headers(m, h, c);
-		c = Ask(m.In(L"/disconnect"), L"POST", h, "", 10000, [](int, std::string_view) { return true; });
-		CredDeleteW(m.Safe().c_str(), CRED_TYPE_GENERIC, 0);  // whatever the answer, this PC forgets it
-		const bool over = c == 204 || c == 200 || c == 401;
-		const auto n = new News{ kAccount, a_isThere, {}, over ? L"Disconnected." : L"Disconnected on this PC, but " + m.where.host + L" did not confirm it. To be sure, cancel it at " + m.where.host + L"/games." };
-		if (!PostMessageW(a_w, WM_NEWS, kPoweredOn, reinterpret_cast<LPARAM>(n))) {
-			delete n;
-		}
-	}
 
 	// ------------------------------------------------------------ the ChatGPT plan: the person signs in on OpenAI's page, in their browser, and the answer comes back to this PC
 	void PlanScreen(const std::wstring& a_t)
@@ -378,7 +284,7 @@
 	void ConnectPlan(HWND a_w, int a_isThere)
 	{
 		const auto say = [&](Step p, const std::wstring& t) {
-			const auto n = new News{ kPlan, a_isThere, {}, t };
+			const auto n = new News{ kPlan, a_isThere, t };
 			if (!PostMessageW(a_w, WM_NEWS, p, reinterpret_cast<LPARAM>(n))) {
 				delete n;
 			}
@@ -486,7 +392,7 @@
 		}
 		c.ExitNow();
 		chatgpt::Store(PlanSafe(), c);
-		const auto n = new News{ kPlan, a_isThere, {}, k == 200 ? L"Disconnected." : L"Disconnected on this PC, but OpenAI did not confirm it. To be sure, disconnect this app in your ChatGPT settings." };
+		const auto n = new News{ kPlan, a_isThere, k == 200 ? L"Disconnected." : L"Disconnected on this PC, but OpenAI did not confirm it. To be sure, disconnect this app in your ChatGPT settings." };
 		if (!PostMessageW(a_w, WM_NEWS, kPoweredOn, reinterpret_cast<LPARAM>(n))) {
 			delete n;
 		}
@@ -495,27 +401,26 @@
 #include "microphone_window.h"
 
 	// ------------------------------------------------------------ the window
-	bool InUse(SectionOf a_s) { return a_s == kPlan ? Chosen(L"chatgpt") : a_s == kAccount ? Chosen(L"account") : a_s == kKey && UsesKey() && ReadModel().NeedsKey(); }
+	bool InUse(SectionOf a_s) { return a_s == kPlan ? Chosen(L"chatgpt") : a_s == kKey && UsesKey() && ReadModel().NeedsKey(); }
 
 	void Refresh(HWND a_w, SectionOf a_s)  // how this one is now
 	{
 		if (a_s == kMicrophone) {
 			return MicrophoneNow();
 		}
-		std::wstring name = a_s == kAccount ? IniValue(L"Account", L"name", NAMES[kAccount]) : NAMES[a_s];
+		std::wstring name = NAMES[a_s];
 		name += InUse(a_s) ? L" - in use" : L"";
 		WriteDown(g_part[a_s].name, name);
 		if (a_s == kKey) {
 			return KeyNow({});
 		}
-		const auto m = a_s == kPlan ? OfPlan() : OfAccount();
+		const auto m = OfPlan();
 		const bool has = m.right && Enabled(m);
-		(a_s == kPlan ? PlanScreen : AccountNow)(!m.right ? L"The address of the service is not valid." : has ? L"Checking..." : L"Not connected yet.");
+		PlanScreen(!m.right ? L"The address of the service is not valid." : has ? L"Checking..." : L"Not connected yet.");
 		if (has) {
-			std::thread([a_w, a_s, m, isThere = ++g_attempt[a_s]] {
+			std::thread([a_w, a_s, isThere = ++g_attempt[a_s]] {
 				int k = 0;
-				auto t = a_s == kPlan ? PlanNow(k) : Balance(m, k);
-				const auto n = new News{ a_s, isThere, {}, t.empty() ? W(account::Explain(k, U8(m.where.host))) : t };
+				const auto n = new News{ a_s, isThere, PlanNow(k) };
 				if (!PostMessageW(a_w, WM_NEWS, kPoweredOn, reinterpret_cast<LPARAM>(n))) {
 					delete n;
 				}
@@ -528,31 +433,30 @@
 		if (g_sectionOf == kMicrophone && a_s != kMicrophone) {
 			ForTesting(true);  // the microphone never stays open out of sight
 		}
-		g_sectionOf = HasSection(a_s) ? a_s : kKey;
+		g_sectionOf = a_s;
 		for (const auto h : g_welcomed) {
 			ShowWindow(h, SW_HIDE);
 		}
 		const auto tab = TabOf(g_sectionOf);
 		for (int i = 0; i < kSections; ++i) {
-			const bool has = HasSection(static_cast<SectionOf>(i));
 			for (const auto h : g_part[i].everyone) {
-				ShowWindow(h, has && TabOf(i) == tab ? SW_SHOW : SW_HIDE);
+				ShowWindow(h, TabOf(i) == tab ? SW_SHOW : SW_HIDE);
 			}
 			ShowWindow(g_windowMenu[i], IsTab(i) ? SW_SHOW : SW_HIDE);
 			InvalidateRect(g_windowMenu[i], nullptr, TRUE);
 		}
 		InvalidateRect(a_w, nullptr, TRUE);
 		for (int i = 0; i < kSections; ++i) {
-			if (const auto s = static_cast<SectionOf>(i); TabOf(i) == tab && HasSection(s) && !std::exchange(g_opened[i], true)) {
+			if (const auto s = static_cast<SectionOf>(i); TabOf(i) == tab && !std::exchange(g_opened[i], true)) {
 				Refresh(a_w, s);
 			}
 		}
 	}
 
-	// "key", "plan", "account", "microphone"; "service" = the one of the service chosen in the game.
+	// "key", "plan", "microphone"; "service" = the one of the service chosen in the game.
 	SectionOf Which(std::wstring_view a_n)
 	{
-		return a_n == L"microphone" ? kMicrophone : a_n == L"plan" || (a_n == L"service" && Chosen(L"chatgpt")) ? kPlan : a_n == L"account" || (a_n == L"service" && Chosen(L"account")) ? kAccount : kKey;
+		return a_n == L"microphone" ? kMicrophone : a_n == L"plan" || (a_n == L"service" && Chosen(L"chatgpt")) ? kPlan : kKey;
 	}
 
 	// The game's request: the section on the first line, the current settings on the others.
@@ -600,7 +504,7 @@
 				CredDeleteW(ReadModel().Safe().c_str(), CRED_TYPE_GENERIC, 0);
 				KeyNow(L"Key removed from this PC.");
 			}
-		} else if (a_s == kPlan) {
+		} else {
 			if (a_n == ONE) {
 				PlanScreen(L"Opening your browser...");
 				std::thread(ConnectPlan, a_w, ++g_attempt[kPlan]).detach();
@@ -610,20 +514,6 @@
 				std::thread(DisconnectPlan, a_w, ++g_attempt[kPlan]).detach();
 			} else if (OpenBrowser()) {
 				ShellExecuteW(nullptr, L"open", chatgpt::SPENDING, nullptr, nullptr, SW_SHOWNORMAL);
-			}
-		} else if (a_n == TWO) {
-			OpenWebPage();
-		} else {
-			const int isThere = ++g_attempt[kAccount];
-			g_page.clear();
-			WriteDown(g_part[kAccount].code, L"");
-			if (a_n == ONE) {
-				AccountNow(L"Asking for a code...");
-				std::thread(ConnectAccount, a_w, isThere).detach();
-			} else {
-				AccountNow(L"Disconnecting...");
-				TurnOn(g_part[kAccount].three, false);
-				std::thread(DisconnectAccount, a_w, isThere).detach();
 			}
 		}
 	}
@@ -777,30 +667,21 @@
 				if (n->attempt != g_attempt[n->sectionOf]) {
 					return 0;
 				}
-				if (n->sectionOf == kPlan) {
-					PlanScreen(n->text);
-					if (a_wp == kFirstOne) {
-						Display(a_w, kPlan);
-						for (const auto& p : g_part) {
-							for (const auto h : p.everyone) {
-								ShowWindow(h, SW_HIDE);
-							}
+				PlanScreen(n->text);
+				if (a_wp == kFirstOne) {
+					Display(a_w, kPlan);
+					for (const auto& p : g_part) {
+						for (const auto h : p.everyone) {
+							ShowWindow(h, SW_HIDE);
 						}
-						InvalidateRect(a_w, nullptr, TRUE);
-						for (const auto h : g_welcomed) {
-							ShowWindow(h, SW_SHOW);
-						}
-						SetFocus(g_welcomed.back());
 					}
-				} else {
-					g_page = a_wp == kCode ? U8(n->text) : std::string{};
-					WriteDown(g_part[kAccount].code, n->code.c_str());
-					AccountNow(a_wp == kCode ? L"Check that the page shows this same code, then confirm it there. Waiting..." : n->text);
-					if (a_wp == kCode) {
-						OpenWebPage();
+					InvalidateRect(a_w, nullptr, TRUE);
+					for (const auto h : g_welcomed) {
+						ShowWindow(h, SW_SHOW);
 					}
+					SetFocus(g_welcomed.back());
 				}
-				if (a_wp != kCode && a_wp != kWaiting && GetForegroundWindow() != a_w) {
+				if (a_wp != kWaiting && GetForegroundWindow() != a_w) {
 					FlashWindow(a_w, TRUE);  // the person is still in the browser
 				}
 				return 0;
@@ -914,8 +795,8 @@
 			}
 		}
 		Dress();
-		// Three services one below the other: on a small screen everything shrinks a little, so the window always fits.
-		const int height = 96 + 254 + 206 + (HasSection(kAccount) ? 206 : 0);
+		// The services go one below the other: on a small screen everything shrinks a little, so the window always fits.
+		const int height = 96 + 254 + 206;
 		RECT screen{};
 		SystemParametersInfoW(SPI_GETWORKAREA, 0, &screen, 0);
 		g_dpi = std::clamp(MulDiv(static_cast<int>(screen.bottom - screen.top), 96, height + 40), 72, static_cast<int>(GetDpiForSystem()));
@@ -926,7 +807,7 @@
 		g_bold = letter(14, FW_SEMIBOLD, L"Segoe UI");
 		g_name = letter(16, FW_SEMIBOLD, L"Segoe UI");
 		g_strong = letter(19, FW_SEMIBOLD, L"Bahnschrift SemiCondensed");  // the tabs
-		const auto title = letter(20, FW_SEMIBOLD, L"Segoe UI"), code = letter(28, FW_SEMIBOLD, L"Consolas");
+		const auto title = letter(20, FW_SEMIBOLD, L"Segoe UI");
 		WNDCLASSW c{};
 		c.lpfnWndProc = Window;
 		c.hInstance = a_i;
@@ -995,27 +876,23 @@
 		int y = 60 + Y;
 		const auto service = [&](SectionOf a_s, const wchar_t* a_explain, const wchar_t* a_one, const wchar_t* a_two, const wchar_t* a_three, int a_l) {
 			auto& p = g_part[a_s];
-			if (a_s != kKey && HasSection(a_s)) {
+			if (a_s != kKey) {
 				g_between.push_back(P(y - 16));
 			}
-			p.name = make(p.everyone, L"STATIC", NAMES[a_s], SS_NOPREFIX, X, y, a_s == kAccount ? 250 : L, 24, 0, g_name);
+			p.name = make(p.everyone, L"STATIC", NAMES[a_s], SS_NOPREFIX, X, y, L, 24, 0, g_name);
 			p.explain = make(p.everyone, L"STATIC", a_explain, SS_NOPREFIX, X, y + 34, L, 42, 0, g_font);
 			if (a_s == kKey) {
 				p.field = make(p.everyone, L"EDIT", L"", WS_TABSTOP | ES_PASSWORD | ES_AUTOHSCROLL, X + 8, y + 94, L - 16, 20, 100 + FIELD, g_font);
 				SetWindowSubclass(p.field, Field, 1, 0);
 				y += 48;
 			}
-			if (a_s == kAccount) {
-				p.code = make(p.everyone, L"STATIC", L"", SS_NOPREFIX | SS_RIGHT, X + 250, y - 6, L - 250, 32, 0, code);
-			}
 			buttons(a_s, y + 86, a_one, a_two, a_three, a_l, 48);
 			y += 206;
 		};
 		service(kKey, L"", L"Save", L"Test", L"Remove", 130);
 		service(kPlan, L"The ChatGPT plan you already have, instead of a key. You sign in on OpenAI's own page, and this PC keeps only the connection.", L"Continue with ChatGPT", L"Manage Usage", L"Disconnect", 192);
-		service(kAccount, L"", L"Connect", L"Open the page", L"Disconnect", 130);
 		auto& mic = g_part[kMicrophone];
-		mic.field = make(mic.everyone, L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS, X, 102 + Y, L, 300, 400 + FIELD, g_font);
+		mic.field = make(mic.everyone, L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS, X, 102 + Y, L, 300, (kMicrophone + 1) * 100 + FIELD, g_font);
 		SendMessageW(mic.field, CB_SETITEMHEIGHT, static_cast<WPARAM>(-1), P(24));
 		SendMessageW(mic.field, CB_SETITEMHEIGHT, 0, P(28));
 		SetWindowSubclass(mic.field, Choice, 1, 0);
@@ -1030,7 +907,7 @@
 		g_iHeard = make(mic.everyone, L"STATIC", L"", SS_NOPREFIX, X, 314 + Y, L, 110, 0, g_font);
 		make(g_welcomed, L"STATIC", L"You're using your ChatGPT plan", 0, X, 20 + Y * 3, L, 32, 0, title);
 		make(g_welcomed, L"STATIC", L"What your characters say now uses your ChatGPT plan. This app charges nothing on top of it. You can manage usage in ChatGPT settings, or with the Manage Usage button here.", SS_NOPREFIX, X, 62 + Y * 3, L, 84, 0, g_font);
-		make(g_welcomed, L"BUTTON", L"Got it", BUTTON, X, 154 + Y * 3, 130, 36, 200 + UNDERSTOOD, g_font);
+		make(g_welcomed, L"BUTTON", L"Got it", BUTTON, X, 154 + Y * 3, 130, 36, (kPlan + 1) * 100 + UNDERSTOOD, g_font);
 
 		Serve(w, a_request);
 		// Opened by the button of the menu: on top of the game, or it would be hidden behind it.

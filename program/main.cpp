@@ -1,5 +1,5 @@
 // AI Companion Framework: the program that runs beside a game. It knows nothing about any game: everything comes through the link (common/protocol.h).
-//   /window <section>  the window of the program: service (the one of the chosen service), key, plan, account or microphone; with /settings "<x=y, one per line>", the game's settings.
+//   /window <section>  the window of the program: service (the one of the chosen service), key, plan or microphone; with /settings "<x=y, one per line>", the game's settings.
 //                    Without arguments, the one of the service. If it is already open, it only changes section.
 //   /run <pid of the game>  starts the voice, waits for the lines from the game, calls the model and returns the speech
 //   Both accept /data <folder>: memory, voices and settings.ini. /run also accepts /logs <folder> and /characters <folder of the profiles>.
@@ -17,7 +17,6 @@
 #include "../common/pieces.h"
 #include "../common/protocol.h"
 #include "chatgpt.h"
-#include "account.h"
 #include "context.h"
 #include "cost.h"
 #include "dictation.h"
@@ -137,7 +136,7 @@ namespace
 	struct Tally
 	{
 		std::atomic<int> speeches{ 0 }, playerLetters{ 0 }, answers{ 0 }, voiceLetters{ 0 }, voiceMs{ 0 }, input{ 0 }, repeated{ 0 }, output{ 0 };
-	} g_account;
+	} g_tally;
 	std::uint64_t g_startOf = 0;
 	fs::path g_logEntries;
 	std::string g_playSession;  // when this game opened
@@ -182,9 +181,9 @@ namespace
 		static std::once_flag single;
 		std::call_once(single, [&] {
 			const double min = static_cast<double>(GetTickCount64() - g_startOf) / 60000.0;
-			Log("%s; %.1f min, %d lines, %d letters of voice", a_reason, min, g_account.speeches.load(), g_account.voiceLetters.load());
+			Log("%s; %.1f min, %d lines, %d letters of voice", a_reason, min, g_tally.speeches.load(), g_tally.voiceLetters.load());
 			NoteCost({}, "session_end", NO_REQUEST);
-			if (!g_account.speeches) {
+			if (!g_tally.speeches) {
 				return;
 			}
 			const auto p = g_logEntries / "AICompanionFramework-usage.csv";
@@ -197,7 +196,7 @@ namespace
 			SYSTEMTIME d;
 			GetLocalTime(&d);
 			char b[256];
-			std::snprintf(b, sizeof(b), "%04d-%02d-%02d %02d:%02d,%.1f,%d,%d,%d,%d,%.1f,%d,%d,%d\n", d.wYear, d.wMonth, d.wDay, d.wHour, d.wMinute, min, g_account.speeches.load(), g_account.playerLetters.load(), g_account.answers.load(), g_account.voiceLetters.load(), g_account.voiceMs.load() / 1000.0, g_account.input.load(), g_account.repeated.load(), g_account.output.load());
+			std::snprintf(b, sizeof(b), "%04d-%02d-%02d %02d:%02d,%.1f,%d,%d,%d,%d,%.1f,%d,%d,%d\n", d.wYear, d.wMonth, d.wDay, d.wHour, d.wMinute, min, g_tally.speeches.load(), g_tally.playerLetters.load(), g_tally.answers.load(), g_tally.voiceLetters.load(), g_tally.voiceMs.load() / 1000.0, g_tally.input.load(), g_tally.repeated.load(), g_tally.output.load());
 			f << b;
 		});
 		ExitProcess(0);
@@ -280,45 +279,30 @@ namespace
 		AddressOf where;
 		std::string name;
 		bool right{ false };
-		bool account{ false };  // the player's account on a service that builds the request (account.h); url = the beginning of its addresses
 		bool plan{ false };  // the ChatGPT plan of whoever plays (chatgpt.h), instead of a key
 		formatOf::Which formatOf{ formatOf::kShared };
-		bool NeedsKey() const { return account || plan || !where.Local(); }
-		AddressOf In(const wchar_t* a_finishAt) const
-		{
-			auto e = where;
-			e.pathTo += a_finishAt;
-			return e;
-		}
-		std::string Source() const
-		{
-			const bool shared = where.port == (where.https ? 443 : 80);
-			return (where.https ? "https://" : "http://") + U8(where.host) + (shared ? "" : ":" + std::to_string(where.port));
-		}
+		bool NeedsKey() const { return plan || !where.Local(); }
 		std::wstring Safe() const { return IniValue(L"Key", L"entry", L"AICompanionFramework") + L":" + where.host; }  // the name of the key in the Credential Manager
 	};
 
-	bool UsesAccount() { return IniValue(L"Model", L"kind", L"") == L"account"; }
-
 	bool UsesPlan() { return IniValue(L"Model", L"kind", L"") == L"chatgpt"; }
 
-	Model BuildModel(bool a_account, bool a_plan, const std::wstring& a_url, const std::string& a_called)
+	Model BuildModel(bool a_plan, const std::wstring& a_url, const std::string& a_called)
 	{
 		Model m;
-		m.account = a_account;
 		m.plan = a_plan;
 		m.url = a_url;
 		m.right = Open(m.url, m.where) && (m.where.https || m.where.Local());  // a key never leaves without encryption
 		m.right = m.right && (!m.plan || m.where.Local() || m.url == chatgpt::API);  // the ChatGPT sign-in only goes to OpenAI
-		m.formatOf = m.plan ? formatOf::kAnswers : m.account ? formatOf::kShared : formatOf::From(m.where.pathTo);
-		m.name = m.account ? "account" : a_called;
+		m.formatOf = m.plan ? formatOf::kAnswers : formatOf::From(m.where.pathTo);
+		m.name = a_called;
 		return m;
 	}
 	Model ReadModel()
 	{
-		const bool plan = UsesPlan(), withAccount = UsesAccount();
-		const auto fallback = withAccount ? IniValue(L"Account", L"url", L"") : plan ? chatgpt::API : L"https://api.deepseek.com/chat/completions";
-		return BuildModel(withAccount, plan, IniValue(L"Model", L"url", fallback.c_str()), U8(IniValue(L"Model", L"model", plan ? L"auto" : L"deepseek-flash")));
+		const bool plan = UsesPlan();
+		const std::wstring fallback = plan ? chatgpt::API : L"https://api.deepseek.com/chat/completions";
+		return BuildModel(plan, IniValue(L"Model", L"url", fallback.c_str()), U8(IniValue(L"Model", L"model", plan ? L"auto" : L"deepseek-flash")));
 	}
 
 	void NoteRequest(const Requested& a_p, const char* a_kind, const Model& a_m, int a_turn, const char* a_finishAt, int a_code, const cost::Usage& a_u)
@@ -535,7 +519,7 @@ namespace
 				// Only the common format may end without saying it ended.
 				return errorText ? errorText : a_m.formatOf != formatOf::kShared && !finishAt && !stopped ? -1 : 200;
 			}
-			if (code < 400 || a_m.account) {
+			if (code < 400) {
 				return code;
 			}
 			const int ratio = formatOf::Ratio(badly);
@@ -583,39 +567,6 @@ namespace
 		default: return "The AI model is having trouble. Try again in a moment.";
 		}
 	}
-
-	// ------------------------------------------------------------ the player's account
-	// How much still fits in the account. False = could not find out.
-	bool CheckQuota(const Model& a_m, account::Quota& a_c, int* a_code = nullptr)
-	{
-		std::string b;
-		std::wstring h;
-		int c = 0;
-		Headers(a_m, h, c);
-		c = Ask(a_m.In(L"/account"), L"GET", h, "", 10000, [&](int, std::string_view p) {
-			b += p;
-			return b.size() < 20000;
-		});
-		if (a_code) {
-			*a_code = c;
-		}
-		return c == 200 && account::ReadQuota(b, a_c);
-	}
-
-	std::string Reason(const Model& a_m, int a_code)
-	{
-		if (!a_m.account) {
-			return Explain(a_code, a_m.plan);
-		}
-		account::Quota c;
-		if (a_code == 402) {
-			CheckQuota(a_m, c);
-		}
-		return account::Explain(a_code, U8(a_m.where.host), c);
-	}
-
-	// With no quota, the remarks do not even try for half an hour: only who is playing gets the explanation.
-	std::atomic<std::uint64_t> g_noQuotaUntil{ 0 };
 
 	// ------------------------------------------------------------ voice (local server)
 	std::atomic<int> g_voicePort{ 0 };
@@ -1435,8 +1386,8 @@ namespace
 				const bool fewAtATime = g_bitByBit && IniValue(L"Voice", L"stream", L"0") == L"1";
 				const auto w = v.list.empty() ? util::Wav{} : Synthesize(q.text, v, o, game.wav.empty() ? nullptr : &game, fewAtATime ? std::function<bool(const util::Wav&)>(pass) : nullptr);
 				q.extra = w.samples.empty() ? std::string{} : util::MakeWav(w);
-				g_account.voiceLetters += static_cast<int>(q.text.size());
-				g_account.voiceMs += static_cast<int>(w.SecondsOf() * 1000);
+				g_tally.voiceLetters += static_cast<int>(q.text.size());
+				g_tally.voiceMs += static_cast<int>(w.SecondsOf() * 1000);
 				Log("voice (%s): %zu letters, %.1f s of speech in %.2f s", game.wav.empty() ? o.c_str() : "the game's own", q.text.size(), static_cast<double>(w.SecondsOf()), static_cast<double>(GetTickCount64() - t) / 1000.0);
 				if (firstOf > 0) {
 					Log("voice: first chunk in %.2f s%s", firstOf, q.id == g_turn ? "" : "; the player already said something else");
@@ -1543,7 +1494,7 @@ namespace
 		if (!Speech()) {
 			return { 220, 12 };  // only tags
 		}
-		return { static_cast<std::size_t>(std::clamp(_wtoi(IniValue(L"Voice", L"maxSentence", L"220").c_str()), 60, 440)), std::clamp(_wtoi(IniValue(L"Voice", L"maxSeconds", L"60").c_str()), 10, UsesAccount() ? account::SECONDS_OF : 300) };
+		return { static_cast<std::size_t>(std::clamp(_wtoi(IniValue(L"Voice", L"maxSentence", L"220").c_str()), 60, 440)), std::clamp(_wtoi(IniValue(L"Voice", L"maxSeconds", L"60").c_str()), 10, 300) };
 	}
 
 	// There is a voice if the engine, the model and the recordings are in place and it did not fail to start.
@@ -1667,42 +1618,6 @@ namespace
 		return s;
 	}
 
-	// The same settings that choose the RULES, for the server that has them on its side.
-	account::Character OfCharacter(const std::string& a_whom, double a_letters)
-	{
-		const auto yes = [](const wchar_t* s, const wchar_t* k, const wchar_t* d) { return IniValue(s, k, d) == L"1"; };
-		account::Character p;
-		p.world = { FromGame(L"name"), FromGame(L"feelings"), FromGame(L"languageNote"), FromGame(L"pictureNote"), FromGame(L"memoryExample") };
-		p.profile = LoadFile(g_whoTheyAre / a_whom / "profile.txt");
-		p.speech = Speech();
-		// A server that does not know this field refuses the whole request, so it stays off until the server takes it.
-		if (p.speech && yes(L"Account", L"nobodyKnows", L"0") && yes(L"Game", L"nobodyKnows", L"1")) {
-			p.world.nobodyKnows = FromGame(L"nobodyKnows");
-		}
-		if (p.speech && HasVoice(a_whom)) {
-			for (const auto& u : VoicesOf(a_whom).list) {
-				p.occasions.push_back(u.occasion);
-			}
-		}
-		p.temperature = Released();
-		p.secondsOf = VoiceBreath().secondsOf;
-		p.memory = yes(L"Memory", L"enabled", L"1");
-		p.about = yes(L"Memory", L"aboutPlayer", L"1");
-		p.age = yes(L"Game", L"actions", L"1");
-		p.actions = U8(IniValue(L"Game", L"actionList", L""));
-		p.actionNotes = U8(IniValue(L"Game", L"actionNotes", L""));
-		p.feel = yes(L"Game", L"feelings", L"1");
-		p.see = Sees();
-		p.mirror = SeesItself();
-		p.sides = LookAround();
-		p.look = yes(L"Body", L"look", L"0");
-		p.come = yes(L"Body", L"come", L"0");
-		p.gestures = U8(IniValue(L"Body", L"emotes", L""));
-		p.faces = U8(IniValue(L"Body", L"faces", L""));
-		p.lettersPerToken = a_letters;
-		return p;
-	}
-
 	// ------------------------------------------------------------ memory (what to do with it is in memories.h)
 	struct Moment  // what comes with each line of the player
 	{
@@ -1756,7 +1671,7 @@ namespace
 	// The context the service accepts, in tokens (8 thousand by default), and how many exchanges fit in it.
 	// Letters per token, corrected by what the service counts in each answer, with 10% of slack (measured in English it was 3.3 to 4.1).
 	std::atomic<double> g_lettersPerToken{ 3.0 };
-	int RequestedContext() { return UsesAccount() ? account::CONTEXT_TOKENS : std::clamp(_wtoi(IniValue(L"Model", L"context", L"8000").c_str()), 4000, 128000); }
+	int RequestedContext() { return std::clamp(_wtoi(IniValue(L"Model", L"context", L"8000").c_str()), 4000, 128000); }
 	// A local model is opened with a context chosen in its own program (Ollama uses 4 thousand on many cards), and what goes over it is
 	// cut without warning, starting with the rules. So the smaller of the two counts.
 	std::mutex g_contextGuard;
@@ -1774,7 +1689,7 @@ namespace
 		if (std::exchange(g_contextFrom, origin) != origin) {
 			g_localContext = 0;
 		}
-		if (!a_m.right || a_m.account || !a_m.where.Local()) {
+		if (!a_m.right || !a_m.where.Local()) {
 			return;
 		}
 		for (const auto* where : contextOf::WHERE) {
@@ -1879,7 +1794,7 @@ namespace
 			std::scoped_lock l(g_headsGuard);
 			const auto& c = g_heads[a_whom];
 			s = memory::Until(c.items, c.lastOf);
-			if (c.loadId != a_loadId || c.failures >= 5 || !TimeToSummarize(s.exchanges) || GetTickCount64() < g_noQuotaUntil) {
+			if (c.loadId != a_loadId || c.failures >= 5 || !TimeToSummarize(s.exchanges)) {
 				return;
 			}
 			until = s.exchanges[memory::BLOCK - 1].id;
@@ -1893,12 +1808,12 @@ namespace
 		std::string r;
 		const Requested requested;
 		cost::Usage usage;
-		const auto body = m.account ? account::Body("memory", OfCharacter(a_whom, g_lettersPerToken), s, 0, memory::BLOCK, "") : Request(m, msg("system", memory::Request(FromGame(L"name"), FromGame(L"memoryExample")) + (Portrait() ? memory::REQUEST_ABOUT : "")) + "," + msg("user", memory::Talk(s, memory::BLOCK)), 700, 0.2);
-		const int code = Talk(m, m.account ? m.In(L"/character") : m.where, body, 60000, usage, [&](const formatOf::Chunk& p) { r += p.text; }, [&] { return r.size() < 8000; });
+		const auto body = Request(m, msg("system", memory::Request(FromGame(L"name"), FromGame(L"memoryExample")) + (Portrait() ? memory::REQUEST_ABOUT : "")) + "," + msg("user", memory::Talk(s, memory::BLOCK)), 700, 0.2);
+		const int code = Talk(m, m.where, body, 60000, usage, [&](const formatOf::Chunk& p) { r += p.text; }, [&] { return r.size() < 8000; });
 		if (usage.Came()) {
-			g_account.input += usage.input;
-			g_account.repeated += usage.cache;
-			g_account.output += usage.output;
+			g_tally.input += usage.input;
+			g_tally.repeated += usage.cache;
+			g_tally.output += usage.output;
 		}
 		const bool ok = code == 200 && memory::Apply(s, memory::BLOCK, r);
 		NoteRequest(requested, "memory", m, 1, ok ? "ok" : code == 200 ? "unusable" : "failed", code, usage);
@@ -1907,7 +1822,7 @@ namespace
 		if (c.loadId != a_loadId) {
 			return;  // another save, another head
 		}
-		c.failures = ok ? 0 : c.failures + (m.account && (code == 409 || code == 402) ? 0 : 1);
+		c.failures = ok ? 0 : c.failures + 1;
 		if (ok) {
 			memory::Item i;
 			i.until = until;
@@ -1994,8 +1909,7 @@ namespace
 	// How much of the context this character uses, for the game to show beside the setting.
 	void SayUse(const Moment& a_m, int a_tokens, bool a_measured)
 	{
-		const bool account = UsesAccount();
-		ComeBack(channel::kUse, a_m.loadId, a_m.whom, std::to_string(a_tokens) + "\t" + std::to_string(account ? account::CONTEXT_TOKENS : g_localContext.load()) + "\t" + (account ? "1" : "0") + "\t" + (a_measured ? "1" : "0"));
+		ComeBack(channel::kUse, a_m.loadId, a_m.whom, std::to_string(a_tokens) + "\t" + std::to_string(g_localContext.load()) + "\t" + (a_measured ? "1" : "0"));
 	}
 
 	// Before the first line there is nothing to measure: it is estimated from what would go, without what is around the player.
@@ -2022,23 +1936,17 @@ namespace
 		static int inThis = 0;
 		const auto moment = ReadMoment(a_q.extra);
 		const auto& whom = moment.whom;
-		// The server has no place of its own for the manner.
-		const auto situation = moment.situation + (UsesAccount() && !moment.manner.empty() ? " Your reply now: " + moment.manner + "." : "");
+		const auto& situation = moment.situation;
 		auto m = ReadModel();
 		const auto giveUp = [&] {
 			Log("remark: not coming");
 			ComeBack(channel::kFailed, a_q.id, {});
 		};
-		if (remark && (!m.right || !Enabled(m) || (m.account && GetTickCount64() < g_noQuotaUntil))) {
+		if (remark && (!m.right || !Enabled(m))) {
 			return giveUp();  // no notices: nobody asked anything
 		}
 		if (!m.right) {
 			ComeBack(channel::kNotice, a_q.id, "The AI model address is not valid. Fix it in the menu.");
-			g_forVoice.Put({ channel::kFinishAt, a_q.id, {}, {} });
-			return;
-		}
-		if (m.account && !Enabled(m)) {
-			ComeBack(channel::kNotice, a_q.id, "This PC is not connected to your account yet. Connect it with the AI Key button in the menu.");
 			g_forVoice.Put({ channel::kFinishAt, a_q.id, {}, {} });
 			return;
 		}
@@ -2080,8 +1988,8 @@ namespace
 		}
 		recent.push_back(now);
 		++inThis;
-		++g_account.speeches;
-		g_account.playerLetters += remark ? 0 : static_cast<int>(a_q.text.size());
+		++g_tally.speeches;
+		g_tally.playerLetters += remark ? 0 : static_cast<int>(a_q.text.size());
 
 		// From what never changes to what always changes: a repeated beginning comes out cheaper.
 		memory::Knows knows;
@@ -2114,14 +2022,7 @@ namespace
 			return Request(m, ms + "," + a_finishAt, breath.Tokens(), Released());
 		};
 		auto body = assemble(msg("user", lastOne), lastOne.size(), 0);
-		// With an account: the fields go, and the server builds this same request. The one above stays to measure the letters per token.
-		const double letters = g_lettersPerToken;
-		const auto fields = [&](const char* a_kind, const std::string& a_view) {
-			return !m.account ? std::string{} : account::Body(a_kind, OfCharacter(whom, letters), knows, memory::Outside(knows.exchanges.size(), Filled() + (Recall() ? memory::BLOCK : 0)), knows.exchanges.size(), account::Line({ moment.heard, situation, language, a_q.text, remark }) + a_view);
-		};
-		auto sends = fields(remark ? "remark" : "talk", "");
 		int looked = 0;  // 1 = went with the image; 2 = went saying it could not be seen
-		std::string seenTarget;
 
 		std::string spoken;
 		std::string store;  // what stays in memory: the tags and only the sentences that ended, already clean
@@ -2171,13 +2072,13 @@ namespace
 					g_forVoice.Put({ channel::kSpeech, a_q.id, std::move(f), whom + "/" + occasion });
 				}
 			};
-			// When full, the server sends signs of life with no text for up to ten minutes, and the connection never seems silent.
+			// A busy service may send signs of life with no text for minutes, and the connection never seems silent.
 			const auto request = GetTickCount64();
 			const Requested requested;
 			cost::Usage usage;
 			const auto kind = looked ? "picture" : remark ? "remark" : "talk";
 			bool silent = false;
-			code = Talk(m, m.account ? m.In(L"/character") : m.where, m.account ? sends : body, MODEL_WAIT, usage, [&](const formatOf::Chunk& a_p) {
+			code = Talk(m, m.where, body, MODEL_WAIT, usage, [&](const formatOf::Chunk& a_p) {
 				const auto& t = a_p.text;
 				cutOff = cutOff || a_p.cutOff;
 				if (!t.empty()) {
@@ -2221,11 +2122,6 @@ namespace
 				silent = firstOf <= 0 && GetTickCount64() - request > MODEL_WAIT;
 				return a_q.id == g_turn && after < 40 && !silent;
 			});
-			if (m.account && code == 409 && a_q.id == g_turn && GetTickCount64() - now < 12000) {  // the previous answer, which the player cut, is still closing
-				Sleep(500);
-				--turn;
-				continue;
-			}
 			if (silent) {
 				Log("model: %d s without a word; giving up on this line", MODEL_WAIT / 1000);
 				code = 429;  // busy: the right notice, and without trying again
@@ -2248,34 +2144,30 @@ namespace
 					std::ofstream(g_personal / "view" / (std::to_string(time(nullptr)) + "-" + target + ".jpg"), std::ios::binary) << jpg;
 				}
 				looked = jpg.empty() ? 2 : 1;
-				seenTarget = target;
 				// The conversation goes as it went: the question, they ask to look, and see. The beginning of the request is the same as before.
 				const auto asked = msg("user", lastOne) + "," + msg("assistant", "<see:" + target + ">") + ",";
 				if (jpg.empty()) {
 					body = assemble(asked + msg("user", NOT_SEEN), lastOne.size() + 300, 0);
-					sends = fields("picture", account::View(target, ""));
 				} else {
 					const auto like = FromGame(L"pictureNote");  // what this game's image does not show properly
 					const auto remarkNote = "[You looked at " + ViewName(target) + ". The picture is what you see at this moment. " + (like.empty() ? "" : like + " ") + SEEN;
 					body = assemble(asked + "{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":" + json::Quotes(remarkNote) + "},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/jpeg;base64," + vision::Base64(jpg) + "\"}}]}", lastOne.size() + 700, IMAGE_TOKENS);
-					sends = fields("picture", account::View(target, vision::Base64(jpg)));
 				}
 				Log("view: %s, %dx%d, %zu KB, %.2f s of waiting", target.c_str(), seen.l, seen.a, jpg.size() / 1024, static_cast<double>(waiting) / 1000.0);
 				spoken.clear();
 				store = "<see:" + target + ">" + (store.empty() ? store : " " + store);  // so they remember having looked before answering
-				g_account.input += std::exchange(input, 0);
-				g_account.repeated += std::exchange(repeated, 0);
-				g_account.output += std::exchange(output, 0);
+				g_tally.input += std::exchange(input, 0);
+				g_tally.repeated += std::exchange(repeated, 0);
+				g_tally.output += std::exchange(output, 0);
 				recent.push_back(GetTickCount64());
 				firstOf = 0;
 				turn = -1;
 				continue;
 			}
-			if (looked == 1 && (m.account ? code == 422 : code >= 400 && code < formatOf::kPlanLimit && code != 401 && code != 402 && code != 429)) {
+			if (looked == 1 && code >= 400 && code < formatOf::kPlanLimit && code != 401 && code != 402 && code != 429) {
 				Log("vision: this model refused the image (code %d)", code);
 				looked = 2;
 				body = assemble(msg("user", lastOne) + "," + msg("assistant", memory::SingleLine(store)) + "," + msg("user", NOT_SEEN), lastOne.size() + 300, 0);
-				sends = fields("picture", account::View(seenTarget, ""));
 				turn = -1;
 				continue;
 			}
@@ -2297,38 +2189,18 @@ namespace
 			}
 			Sleep(700);
 		}
-		g_account.answers += !spoken.empty();
-		g_account.input += input;
-		g_account.repeated += repeated;
+		g_tally.answers += !spoken.empty();
+		g_tally.input += input;
+		g_tally.repeated += repeated;
 		if (input > 500 && looked != 1) {
 			g_lettersPerToken = std::clamp(static_cast<double>(body.size()) / input * 0.9, 1.0, 3.0);
 		}
-		g_account.output += output;
+		g_tally.output += output;
 		if (input > 0 && !looked) {
 			SayUse(moment, input, true);
 		}
 		// Neither the question nor the answer goes to the log.
 		Log("model: code %d, first word in %.2f s, total %.2f s, input %d (%d repeated), output %d, line %d of the session%s", code, firstOf, static_cast<double>(GetTickCount64() - now) / 1000.0, input, repeated, output, inThis, looked == 1 ? ", with an image" : "");
-		if (m.account && code == 402) {
-			g_noQuotaUntil = GetTickCount64() + 30 * 60 * 1000;
-		} else if (m.account && code == 200) {
-			g_noQuotaUntil = 0;
-			// A single notice, when ten are left. The count is made here; the server is only asked near the end.
-			static std::atomic<int> remains{ -1 };
-			static std::atomic<bool> warned{ false };
-			if (!warned && (remains < 0 || --remains <= 12)) {
-				std::thread([m, id = a_q.id] {
-					account::Quota c;
-					if (!CheckQuota(m, c)) {
-						return;
-					}
-					remains = c.Remains();
-					if (c.Remains() <= 10 && !warned.exchange(true)) {
-						ComeBack(channel::kNotice, id, "Your account has " + std::to_string(c.Remains()) + " replies left" + (c.renew.empty() ? "." : ". They renew on " + c.renew + "."));
-					}
-				}).detach();
-			}
-		}
 		bool fullOne = false;
 		if (!remark && !(speech ? memory::WithoutTags(store) : store).empty()) {  // a remark comes back later, among what they heard
 			std::scoped_lock l(g_headsGuard);
@@ -2352,7 +2224,7 @@ namespace
 		} else if (remark) {
 			return giveUp();
 		} else if (a_q.id == g_turn) {
-			ComeBack(channel::kNotice, a_q.id, code == 200 ? "No answer came back." : Reason(m, code));
+			ComeBack(channel::kNotice, a_q.id, code == 200 ? "No answer came back." : Explain(code, m.plan));
 		}
 		g_forVoice.Put({ channel::kFinishAt, a_q.id, {}, {} });
 		if (fullOne && !g_summarizing.exchange(true)) {

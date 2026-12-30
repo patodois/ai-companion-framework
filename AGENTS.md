@@ -27,9 +27,8 @@ Read this before changing anything. It is written so that you can start without 
 | `program/names.h` | Misheard names, put right by their sound |
 | `program/formats.h` | The three formats a service may speak, and why it refused |
 | `program/chatgpt.h` | Signing in with a ChatGPT plan: the address, the proof, the file that keeps it |
-| `program/window.h` | The only window, with two tabs: the AI service (key, plan and account together) and the microphone |
+| `program/window.h` | The only window, with two tabs: the AI service (key and plan together) and the microphone |
 | `program/microphone_window.h` | The microphone section |
-| `program/account.h` | Signing in with an account instead of a key: the service builds the request, and gets only the fields of the character |
 | `program/timbre.h` | Correcting the timbre of the voice |
 | `program/vision.h` | The picture, into JPEG |
 | `program/cost.h` | Tokens and prices |

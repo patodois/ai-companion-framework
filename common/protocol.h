@@ -59,7 +59,7 @@ namespace channel
 		kLevelOf = 20,     // back: id = number of the listening; text = volume of the voice, from 0 to 100, ten times a second; "-" = stopped listening and is writing
 		kMemory = 15,   // back: id = load (changes with every session loaded); text = id of the character; extra = number of the last item of their memory
 		kMeasure = 24,  // there: how much of the context does this character use? extra = the same as kLine; answered with kUse, and nothing is sent to the model
-		kUse = 25,      // back: id = load; text = id of the character; extra = tokens \t limit (0 = only the chosen size) \t 1 if the chosen size does not count \t 1 if measured, 0 if estimated
+		kUse = 25,      // back: id = load; text = id of the character; extra = tokens \t limit (0 = only the chosen size) \t 1 if measured, 0 if estimated
 	};
 
 	struct HeadOf
