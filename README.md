@@ -45,7 +45,7 @@ The player chooses:
 | | |
 |---|---|
 | **Online, with a key** | DeepSeek, OpenRouter, OpenAI or Claude, paid from the player's own account there |
-| **Online, with a plan** | The ChatGPT plan the player already has. |
+| **Online, with a plan** | The ChatGPT plan the player already has |
 | **On the PC** | Ollama or LM Studio, with no key |
 | **Any other** | A service that speaks the OpenAI chat, OpenAI Responses or Anthropic Messages format |
 
