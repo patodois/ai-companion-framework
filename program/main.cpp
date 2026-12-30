@@ -1463,8 +1463,7 @@ namespace
 		"- A line that starts with \"Player:\" is the player speaking to you. Never write that label yourself.\n"
 		"- [Heard] is what was said and what happened near you since you last talked, in order. Speech carries the name of whoever said it; under your own name, what you said. What happened is in parentheses: you were there and noticed it. \"Player (to someone):\" is the player speaking to that person, not to you, unless the name is yours.\n"
 		"- You hear the player, and hearing slips: often a word in their line is not the one they said, but another that sounds like it. When a word is odd for the moment, look for the one that sounds alike and fits what is around you, maybe a name, what you can do, or the talk so far, and take the line as if you had heard that one: answer it, and act on it. Ask them to say it again only when nothing fits.\n"
-		"- The [Situation] note is what your senses already know, the way anyone knows the room they are in without saying it. The player is there too, so it stays in your head: it shapes your mood, your choices and what you do. "
-		"Talk about what the player is talking about, and about your own thoughts, opinions and memories. Speak of something in the note when the player asks about it, when a [Moment] is about it, or when it is a danger they need to hear of right now. Once the player's line is answered, the reply is complete.\n"
+		"- The [Situation] note is what you can see around you right now. Use it only when it matters, and never read it out.\n"
 		"- The [Language] note says what language you speak now. All your words are in it, whatever language these notes are in. Names of people and places, and the tags, stay as they are.\n"
 		"- A [Moment] note comes in place of the player's words when nobody has spoken to you, but something has made you want to speak up. It says what. What you say or do about it is up to you.\n"
 		"- Never invent that something just happened. If you do not know, say so in character.\n"
@@ -1478,7 +1477,7 @@ namespace
 		"- You have opinions, moods and limits of your own. You may disagree, refuse, tease, or come back to something left unfinished.\n"
 		"- Do not close every reply with a question or an offer to help.\n"
 		"- Never anything romantic or sexual about a minor or a real person.\n"
-		"- Length follows the moment: a word or two in danger, usually one to three sentences, more for a story or an explanation.\n"
+		"- Length follows the moment: a word or two in danger, usually one short sentence or two, more for a story or an explanation.\n"
 		"- Tags in angle brackets are how you act. The player never sees or hears them. Use only the tags listed below, exactly as written. Curly braces mark a blank: put one of its values there and leave the braces out.\n";
 
 	constexpr const char* RULES_TO_FEEL =
@@ -1517,6 +1516,9 @@ namespace
 		}
 		if (IniValue(L"Body", L"come", L"0") == L"1") {
 			s += "- <come:player> walks you up to the player and keeps you beside them until this talk ends. It is your own choice: use it when what you say calls for being close, or when they call you over. Most replies need no step.\n";
+		}
+		if (IniValue(L"Body", L"expect", L"0") == L"1") {
+			s += "- <expect:reply> goes last, when you asked the player something and want to hear the answer. If they stay silent, you get to speak again.\n";
 		}
 		if (!gestures.empty()) {
 			s += "- <emote:{X}> moves your body at that point of the sentence. At most one per reply. Use it when a person would move while saying it, about one reply in three. It is only a motion: nothing is found, given or repaired by it. {X} is one of: " + gestures + ".\n";
@@ -1919,6 +1921,20 @@ namespace
 		return "[Moment: " + a_moment + "]";  // only the fact: what to say and what to do is up to them
 	}
 
+	// After the line, the last thing read. Measured with 12 everyday lines in a storm: the same words up in the rules changed nothing; here the replies fell
+	// from about 240 letters to 110, and with them the remarks about the surroundings, which came in the sentences after the answer. The same goes for
+	// <expect:reply>: only described in the rules it was never used; with a word here, it came with every question that was a real one.
+	std::string ReplyNote(bool a_remark)
+	{
+		const bool brief = IniValue(L"Model", L"shortReplies", L"1") == L"1";
+		std::string s = !brief ? "" : a_remark ? "Your reply: one short sentence, as in everyday talk." :
+		                "Your reply: one short sentence, as in everyday talk, only about what the player just said. A story or an explanation they ask for takes a few sentences.";
+		if (!a_remark && IniValue(L"Body", L"expect", L"0") == L"1") {
+			s += (s.empty() ? ""s : " "s) + "You may ask them something back; a reply with a question ends with <expect:reply>.";
+		}
+		return s.empty() ? s : "\n[" + s + "]";
+	}
+
 	// Next to the line, and not only in the rules: far away, the model answered with the usual protagonist.
 	constexpr const char* UNKNOWN_OPTION = " Who the player was before you met: unknown to you, unless your notes or the lines above say it.";
 
@@ -2077,7 +2093,7 @@ namespace
 		const auto msg = Message;
 		const auto breath = VoiceBreath();
 		const auto language = LanguageName(knows.exchanges, remark ? std::string{} : a_q.text);
-		const auto lastOne = std::string(memory::Heard(moment.heard) + (situation.empty() ? "" : "[Situation: " + situation + (speech && Portrait() ? UNKNOWN_OPTION : "") + "]\n") + (speech ? LanguageNote(language) : "") + (remark ? RemarkRequest(a_q.text) : "Player: " + a_q.text));
+		const auto lastOne = std::string(memory::Heard(moment.heard) + (situation.empty() ? "" : "[Situation: " + situation + (speech && Portrait() ? UNKNOWN_OPTION : "") + "]\n") + (speech ? LanguageNote(language) : "") + (remark ? RemarkRequest(a_q.text) : "Player: " + a_q.text) + (speech ? ReplyNote(remark) : ""));
 		const auto beginning = msg("system", Rules(whom) + "\n" + LoadFile(g_whoTheyAre / whom / "profile.txt") + (notes.empty() ? "" : "\n\n" + notes));
 		const auto before = Exchanges(knows, speech);
 		const auto assemble = [&](const std::string& a_finishAt, std::size_t a_endLetters, int a_reserveSize) {
@@ -2177,6 +2193,9 @@ namespace
 							store += (store.empty() || store.back() == '>' ? "<" : " <") + p.text + ">";
 							p.text[p.text.find(':')] = ' ';
 							ComeBack(channel::kAction, a_q.id, p.text);
+						} else if (p.text == "expect:reply") {
+							store += (store.empty() || store.back() == '>' ? "<" : " <") + p.text + ">";
+							ComeBack(channel::kAction, a_q.id, "expect reply");
 						} else if ((p.text.starts_with("look:") || p.text.starts_with("emote:") || p.text.starts_with("face:") || p.text == "come:player") && gestures.size() < static_cast<std::size_t>(Sentences::MARKS)) {
 							fr.Mark(static_cast<int>(gestures.size()));
 							gestures.push_back(p.text);

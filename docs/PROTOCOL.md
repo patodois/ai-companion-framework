@@ -120,7 +120,7 @@ A remark is a line nobody asked for: something happened, and the character may s
 | 11 | Speech | one sentence, for the subtitle | the voice as WAV, 16 bits, one channel; empty = subtitle only |
 | 22 | Speech piece | the sentence, for the subtitle, in its first piece only | a piece of the voice, as WAV; empty = the sentence is complete |
 | 17 | Gesture | `look player`, `look 3`, `emote yes`, `face sad`, `come player` | where in the next Speech it belongs, from `0` to `1` |
-| 14 | Action | `do follow`, `do attack 3`, `feel nice` | |
+| 14 | Action | `do follow`, `do attack 3`, `feel nice`, `expect reply` (they asked something; if the player stays silent, send a Remark that says so) | |
 | 19 | Look | `player`, `ahead`, `self`, `up`, `down`, `left`, `right` or `behind`: answer with a Picture with the same id within three seconds | |
 | 12 | End | the answer to this id is complete | |
 | 18 | No remark | this remark will not come; your game may say its own line | |
@@ -157,7 +157,9 @@ Send them right after the hello, and again when the player changes something. Wh
 | `Game.feelings` | `1` | Whether `<feel:X>` exists. It also needs `World.feelings`. |
 | `Game.nobodyKnows` | `1` | Whether the rule in `World.nobodyKnows` counts for this character. Send `0` for someone who does know. With an account it is not sent: the server does not take it yet. |
 | `Game.sight` | `1` | Whether the character may ask to look. |
+| `Model.shortReplies` | `1` | Ordinary replies of one short sentence; longer when the player asks for a story or an explanation. |
 | `Game.mirror`, `Game.lookAround` | `1` | Looking at themselves; up, down and to the sides. |
+| `Body.expect` | `0` | The character may mark a question they want answered, with the action `expect reply`. |
 | `Body.look`, `Body.come` | `0` | Glances, and walking up to the player. |
 | `Body.speech` | `1` | `0` = an animal: short rules of its own, no voice, no subtitles, no summaries. It answers only with emotes, looks and orders. Leave `Game.actionList` to what such a body can do. |
 | `Body.emotes`, `Body.faces` | empty | The gestures and expressions this body has, separated by commas. |
