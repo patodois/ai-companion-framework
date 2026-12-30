@@ -1,12 +1,19 @@
 # AI Companion Framework
 
+![AI Companion Framework](docs/cover.jpg)
+
 **Give the characters of a game a mind, a voice and a memory.**
 
 This is a program that runs quietly beside a game. The game tells it what is going on and what the player said. It answers with what the character says and does.
 
 It belongs to no game in particular. Any game or mod can use it.
 
-> **Still in development.** Windows only. If you just want to play, you do not need this page: a mod that uses the framework already brings it along.
+> **Still in development.** There is no download yet: [build it](docs/BUILDING.md), it takes one command.
+
+| You are | You need |
+|---|---|
+| **A player** | Nothing from here. A mod that uses the framework already brings it along |
+| **Making a game or a mod** | This program, and [the smallest example](#see-it-work) to start from |
 
 ## What it gives a character
 
@@ -19,6 +26,18 @@ It belongs to no game in particular. Any game or mod can use it.
 | **Eyes** | When a question needs it, the character asks the game for one small picture and answers from what it shows |
 | **Hands** | The character chooses from the actions, feelings and gestures the game offers. The game has the last word |
 
+## How quick it is
+
+Times we measured, with the game open:
+
+| What | On | Time |
+|---|---|---|
+| **Understanding the player**, a sentence of 2.9 seconds | Core i5-13400F | **0.2 seconds** |
+| **First word of the answer** | DeepSeek, online | **0.6 to 0.8 seconds** |
+| **Voice**, 4.8 seconds of speech | Radeon RX 6700 XT | **4.2 seconds** |
+
+The voice starts to play while the rest of the line is still being made, so nobody waits for the whole of it.
+
 ## Which AI it uses
 
 The player chooses:
@@ -29,6 +48,12 @@ The player chooses:
 | **Online, with a plan** | The ChatGPT plan the player already has or a Fiandra account |
 | **On the PC** | Ollama or LM Studio, with no key |
 | **Any other** | A service that speaks the OpenAI chat, OpenAI Responses or Anthropic Messages format |
+
+The player connects it in one window, which takes the name and the color of your game:
+
+| AI service | Microphone |
+|---|---|
+| ![The AI service tab](docs/window-service.png) | ![The microphone tab](docs/window-microphone.png) |
 
 ## What happens to the player's data
 
@@ -43,7 +68,13 @@ The player chooses:
 
 ## See it work
 
-You need Windows, Python 3, the free Visual Studio 2022 Build Tools, and a model in Ollama. In this folder, from the *x64 Native Tools Command Prompt for VS 2022*:
+| What you need | |
+|---|---|
+| **Windows** | 10 or 11, 64 bits |
+| **To build it** | The free Visual Studio 2022 Build Tools |
+| **To run the example** | Python 3, and a model in Ollama |
+
+In this folder, from the *x64 Native Tools Command Prompt for VS 2022*:
 
     build.bat
     python examples/talk.py http://127.0.0.1:11434/v1/chat/completions <model name>
