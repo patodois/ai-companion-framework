@@ -1706,7 +1706,7 @@ namespace
 	// ------------------------------------------------------------ memory (what to do with it is in memories.h)
 	struct Moment  // what comes with each line of the player
 	{
-		std::string whom, session, when, situation;
+		std::string whom, session, when, situation, manner;  // manner: how to say it now, for ReplyNote
 		std::vector<std::string> heard;
 		std::uint32_t loadId{ 0 }, item{ 0 };
 	};
@@ -1733,6 +1733,10 @@ namespace
 			}
 		}
 		m.situation.assign(std::istreambuf_iterator<char>(f), {});
+		if (const auto i = m.situation.find('\x02'); i != m.situation.npos) {
+			m.manner = memory::SingleLine(memory::WithoutSigns(m.situation.substr(i + 1)), 300);
+			m.situation.erase(i);
+		}
 		return m;
 	}
 
@@ -1924,8 +1928,12 @@ namespace
 	// After the line, the last thing read. Measured with 12 everyday lines in a storm: the same words up in the rules changed nothing; here the replies fell
 	// from about 240 letters to 110, and with them the remarks about the surroundings, which came in the sentences after the answer. The same goes for
 	// <expect:reply>: only described in the rules it was never used; with a word here, it came with every question that was a real one.
-	std::string ReplyNote(bool a_remark)
+	// a_manner comes from the game and takes the place of the everyday tone: "a whisper of a few words".
+	std::string ReplyNote(bool a_remark, const std::string& a_manner)
 	{
+		if (!a_manner.empty()) {
+			return "\n[Your reply: " + a_manner + (a_remark ? "" : "; it answers what the player just said") + ".]";
+		}
 		const bool brief = IniValue(L"Model", L"shortReplies", L"1") == L"1";
 		std::string s = !brief ? "" : a_remark ? "Your reply: one short sentence, as in everyday talk." :
 		                "Your reply: one short sentence, as in everyday talk, only about what the player just said. A story or an explanation they ask for takes a few sentences.";
@@ -2014,7 +2022,8 @@ namespace
 		static int inThis = 0;
 		const auto moment = ReadMoment(a_q.extra);
 		const auto& whom = moment.whom;
-		const auto& situation = moment.situation;
+		// The server has no place of its own for the manner.
+		const auto situation = moment.situation + (UsesAccount() && !moment.manner.empty() ? " Your reply now: " + moment.manner + "." : "");
 		auto m = ReadModel();
 		const auto giveUp = [&] {
 			Log("remark: not coming");
@@ -2093,7 +2102,7 @@ namespace
 		const auto msg = Message;
 		const auto breath = VoiceBreath();
 		const auto language = LanguageName(knows.exchanges, remark ? std::string{} : a_q.text);
-		const auto lastOne = std::string(memory::Heard(moment.heard) + (situation.empty() ? "" : "[Situation: " + situation + (speech && Portrait() ? UNKNOWN_OPTION : "") + "]\n") + (speech ? LanguageNote(language) : "") + (remark ? RemarkRequest(a_q.text) : "Player: " + a_q.text) + (speech ? ReplyNote(remark) : ""));
+		const auto lastOne = std::string(memory::Heard(moment.heard) + (situation.empty() ? "" : "[Situation: " + situation + (speech && Portrait() ? UNKNOWN_OPTION : "") + "]\n") + (speech ? LanguageNote(language) : "") + (remark ? RemarkRequest(a_q.text) : "Player: " + a_q.text) + (speech ? ReplyNote(remark, moment.manner) : ""));
 		const auto beginning = msg("system", Rules(whom) + "\n" + LoadFile(g_whoTheyAre / whom / "profile.txt") + (notes.empty() ? "" : "\n\n" + notes));
 		const auto before = Exchanges(knows, speech);
 		const auto assemble = [&](const std::string& a_finishAt, std::size_t a_endLetters, int a_reserveSize) {

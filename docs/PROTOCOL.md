@@ -110,6 +110,7 @@ Keys for this message. All are optional, and without them the framework speaks o
 - `when`: date and place, as the character would put it in their notes.
 - Lines that start with byte `01`: what was said (`Name: words`) or happened (in parentheses) near the character.
 - Everything else is the situation: where they are, what is around them, a numbered list of what they can see. Free text. It is sent to the model as it is.
+- After a byte `02` at the end of the situation (optional): how the reply should be said now, such as `a whisper of a few words`. The model reads it last, after the player's line, in place of the usual length.
 
 A remark is a line nobody asked for: something happened, and the character may speak. The model never sees the line your game would have said. It goes only to the voice engine on the same PC, with its recording, as a guide for the intonation.
 
