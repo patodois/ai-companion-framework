@@ -40,12 +40,12 @@ Download the file and rename it to `voice.gguf`. It was only tested in English. 
 
 ## Speech recognition
 
-Put one or more of these in `engine\speech`, without changing the start of the name. All are on [this page](https://huggingface.co/audio-cpp/audio.cpp-gguf/tree/main):
+Put one or both of these in `engine\speech`, without changing the start of the name:
 
 | File | Size | Languages | License | `Microphone.engine` |
 |---|---|---|---|---|
-| `cohere-transcribe-2.0-nano-q8_0.gguf` | 0.5 GB | English, Portuguese, Spanish, French, German, Italian, Polish, Chinese, Japanese, Korean | Apache 2.0 | `cohere_asr2` |
-| `parakeet-tdt-0.6b-v3-q8_0.gguf` | 0.9 GB | English, Portuguese, Spanish, French, German, Italian, Polish, Russian | CC BY 4.0 | `parakeet_tdt` |
+| [`fluid-speech-pro-q8_0.gguf`](https://huggingface.co/Etherll/Fluid-Speech-Pro-GGUF) | 0.9 GB | English, Portuguese, Spanish, French, German, Italian, Polish, Russian | CC BY 4.0 | `fluid_speech` |
+| [`cohere-transcribe-2.0-nano-q8_0.gguf`](https://huggingface.co/audio-cpp/audio.cpp-gguf/tree/main) | 0.5 GB | English, Portuguese, Spanish, French, German, Italian, Polish, Chinese, Japanese, Korean | Apache 2.0 | `cohere_asr2` |
 
 The game can send the names of its world with each recording. Words that come out a letter or two away from one of them are corrected. Cohere Transcribe also gets the list before it listens, which only newer versions of audio.cpp use.
 

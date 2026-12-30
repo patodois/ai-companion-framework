@@ -965,16 +965,16 @@ namespace
 	}
 
 	// ------------------------------------------------------------ transcription (the same engine, another process)
-	// The models the program knows, from the best to the lightest. Measured on 40 lines of the protagonist, on the processor:
-	// word errors 3.3% and 4.2%, in 0.27 and 0.34 s per line. The one from Windows missed 54%.
+	// The models the program knows, in the order they are preferred. Measured on 160 lines of a game in English, on the processor:
+	// word errors 5.2% and 4.9%, in 0.33 and 0.66 s per line. The second also takes the names before it listens, and knows Asian languages.
 	struct Scribe
 	{
 		const wchar_t *file, *family;
 		const char* languages;
 	};
 	constexpr Scribe SCRIBES[]{
+		{ L"fluid-speech-pro", L"fluid_speech", "en pt es fr de it pl ru" },
 		{ L"cohere-transcribe-2", L"cohere_asr2", "en pt es fr de it pl zh ja ko" },
-		{ L"parakeet-tdt", L"parakeet_tdt", "en pt es fr de it pl ru" },
 	};
 
 	struct Chosen
