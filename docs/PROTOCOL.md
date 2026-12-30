@@ -92,7 +92,7 @@ Keys for this message. All are optional, and without them the framework speaks o
 | 6 | Remark | what just happened, then byte `1F`, then the line your game would have said (may be empty) | the size of the recording, a line break, the recording as WAV (size `0` for none), then the same as a line |
 | 7 | Picture | `width height` | the pixels, blue, green, red, from the top, without padding; empty = no picture |
 | 2 | Forget | | the player loaded another save: stop what is going on |
-| 5 | Microphone | `1` record one line, `0` done speaking, `x` cancel; `2` stay open and send every line heard, `-` cover the ears, `+` uncover them; `id` is the number of this recording | names that may be spoken, one per line. `Name = word, two words` lists what sounds like the name and must never be turned into it. With `2`, the first line says who can be called, as in `Ann, Bob/Bop`: after a slash, how the name tends to be misheard. Lines that name nobody come back as an empty Dictation. An empty first line sends everything |
+| 5 | Microphone | `1` record one line, `0` done speaking, `x` cancel; `2` stay open and send every line heard, `-` cover the ears, `+` uncover them; `id` is the number of this recording | names that may be spoken, one per line, so a misheard one is written right. First who is being talked to, then whoever is near, then an empty line and all the others: the closer, the easier a word becomes that name. `Name = word, two words` lists what must never become it; rarely needed. With `2`, the first line says who can be called, as in `Ann, Old Bob`, and lines that name nobody come back as an empty Dictation. An empty first line sends everything, and the names start on the second |
 
 ### A line
 
@@ -167,6 +167,7 @@ Send them right after the hello, and again when the player changes something. Wh
 | `Microphone.enabled` | `0` | Off means it is never opened. |
 | `Microphone.input` | empty | The input, by its Windows id. The microphone window writes it to the player's `settings.ini`; empty = the Windows default. |
 | `Microphone.engine`, `Microphone.device` | `best`, `cpu` | Which speech model, of those the player has: see [MODELS.md](MODELS.md). |
+| `Microphone.words` | empty | A text file with the everyday words of English as people say them in your game, one per line, in lower case, without its names. A word that is not there is more likely to be a misheard name. Without it, only what was written with a capital letter can be one. |
 | `Microphone.silence`, `Microphone.giveUp`, `Microphone.longest`, `Microphone.sensitivity` | `0`, `8`, `30`, `5` | Seconds of silence that end the recording (`0` = never), seconds before giving up when nobody speaks, the longest recording, and how loud speech must be. |
 
 What the model reads comes in this order: the fixed rules, built from the hello and the settings; the character's profile; the notes; the conversation; the situation. Change the settings only when something really changed: providers charge less for a beginning that stays the same.

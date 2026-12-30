@@ -1232,6 +1232,20 @@ namespace
 		const auto p = IniValue(L"Microphone", L"file", L"");
 		return p.empty() ? std::nullopt : util::ReadWav(util::Read(p).value_or(""));
 	}
+	// The game brings them: one word per line, in lower case. Without them, only what was written as a name can be a misheard one.
+	const names::Words& EverydayWords()
+	{
+		static const names::Words w = [] {
+			names::Words r;
+			const auto p = IniValue(L"Microphone", L"words", L"");
+			std::istringstream f(p.empty() ? "" : util::Read(p).value_or(""));
+			for (std::string l; f >> l;) {
+				r.insert(names::Bare(l));
+			}
+			return r;
+		}();
+		return w;
+	}
 	// Returns who wrote it.
 	const char* WriteDown(const Chosen& a_scribe, const std::vector<std::int16_t>& a_speech, const std::string& a_language, const std::string& a_nameList, std::string& a_content, std::string& a_errorText)
 	{
@@ -1248,7 +1262,7 @@ namespace
 	void KeepListening(std::uint32_t a_id, const std::atomic<bool>& a_holding, const std::atomic<bool>& a_deaf, const std::string& a_nameList)
 	{
 		const auto cutAt = std::min(a_nameList.find('\n'), a_nameList.size());
-		const auto whom = a_nameList.substr(0, cutAt), names = a_nameList.substr(std::min(cutAt + 1, a_nameList.size()));
+		const auto whom = a_nameList.substr(0, cutAt), names = whom.empty() ? a_nameList.substr(std::min(cutAt + 1, a_nameList.size())) : a_nameList;
 		const auto language = dictation::Brief(U8(IniValue(L"Model", L"language", L"")));
 		const auto scribe = WhichScribe(language);
 		if (scribe.model.empty() || !StartScribe(scribe)) {
@@ -1264,7 +1278,7 @@ namespace
 				}
 				std::string text;
 				if (a_holding && !a_deaf && TranscribeHere(scribe, f, language, names, text)) {
-					text = dictation::Names(text, names);
+					text = names::Correct(text, names, EverydayWords(), language);
 					text = whom.empty() ? text : dictation::CalledThem(text, whom);
 				}
 				text = a_holding && !a_deaf ? text : "";
@@ -1370,7 +1384,7 @@ namespace
 				const auto speech = voice.Cut(sound);
 				warm.join();
 				whom = WriteDown(scribe, speech, language, names, text, errorText);
-				text = dictation::Names(text, names);
+				text = names::Correct(text, names, EverydayWords(), language);
 				errorText = text.empty() && errorText.empty() ? "I did not catch that." : errorText;
 			}
 			if (warm.joinable()) {

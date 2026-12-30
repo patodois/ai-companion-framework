@@ -2,6 +2,7 @@
 // The player's speech as text: the microphone, when to stop, and the recognizer that comes with Windows (the local model is in main.cpp).
 // All on this PC: the sound stays only in memory, never goes to a file or to the network. The microphone only opens when the player asks, and closes by itself.
 #include "../common/pieces.h"
+#include "names.h"
 
 #include <mmdeviceapi.h>
 #include <mmddk.h>
@@ -16,8 +17,6 @@
 #include <array>
 #include <atomic>
 #include <cmath>
-#include <numeric>
-#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -119,22 +118,13 @@ namespace dictation
 
 	inline std::string Period(const std::string& a_p) { return !a_p.empty() && std::string_view(".,!?;:").find(a_p.back()) != std::string_view::npos ? std::string(1, a_p.back()) : std::string{}; }
 
-	// The recognizer does not know the names of the game: "Hawthorne" comes out as "Hall thorn". Replaces one or two words in a row that, together,
-	// are a few letters away from a name. a_nameList: one per line; only those of a single word with six letters or more.
-	// "Name = word, two words": what sounds alike and never becomes that name ("Hawthorne = how torn").
-	inline std::string NameOnly(const std::string& a_line)
-	{
-		const auto s = a_line.substr(0, a_line.find('='));
-		const auto a = s.find_first_not_of(" \t\r"), b = s.find_last_not_of(" \t\r");
-		return a == s.npos ? std::string{} : s.substr(a, b - a + 1);
-	}
 	// For the model that accepts a list before listening. The separator is the comma.
 	inline std::string NameList(const std::string& a_nameList, std::size_t a_max)
 	{
 		std::vector<std::string> v;
 		std::istringstream f(a_nameList);
 		for (std::string l; v.size() < a_max && std::getline(f, l);) {
-			if (auto x = NameOnly(l); x.size() >= 3 && x.find_first_of(",;\"\\[]") == x.npos && std::find(v.begin(), v.end(), x) == v.end()) {
+			if (auto x = names::NameOnly(l); x.size() >= 3 && x.find_first_of(",;\"\\[]") == x.npos && std::find(v.begin(), v.end(), x) == v.end()) {
 				v.push_back(std::move(x));
 			}
 		}
@@ -144,90 +134,6 @@ namespace dictation
 		}
 		return r;
 	}
-	inline std::string Names(const std::string& a_t, const std::string& a_nameList)
-	{
-		const auto bare = [](std::string_view a_s) {
-			std::string r;
-			for (const char c : a_s) {
-				if (const char m = static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c); m >= 'a' && m <= 'z') {
-					r += m;
-				}
-			}
-			return r;
-		};
-		const auto farAway = [](const std::string& a, const std::string& b) {
-			std::vector<std::size_t> v(b.size() + 1);
-			std::iota(v.begin(), v.end(), std::size_t{ 0 });
-			for (std::size_t i = 0; i < a.size(); ++i) {
-				auto corner = v[0]++;
-				for (std::size_t k = 0; k < b.size(); ++k) {
-					const auto exchange = corner + (a[i] != b[k]);
-					corner = v[k + 1];
-					v[k + 1] = std::min({ corner + 1, v[k] + 1, exchange });
-				}
-			}
-			return v.back();
-		};
-		std::vector<std::string> p, names;
-		std::set<std::pair<std::string, std::string>> never;  // name, word
-		std::istringstream f(a_t), n(a_nameList);
-		for (std::string x; f >> x;) {
-			p.push_back(x);
-		}
-		for (std::string l; std::getline(n, l);) {
-			const auto x = NameOnly(l);
-			if (x.size() < 6 || bare(x).size() != x.size()) {
-				continue;
-			}
-			if (std::find(names.begin(), names.end(), x) == names.end()) {
-				names.push_back(x);
-			}
-			if (const auto i = l.find('='); i != l.npos) {
-				std::istringstream f2(l.substr(i + 1));
-				for (std::string q; std::getline(f2, q, ',');) {
-					never.emplace(x, bare(q));
-				}
-			}
-		}
-		std::string r;
-		for (std::size_t i = 0; i < p.size();) {
-			std::size_t uses = 1;
-			std::string e = p[i];
-			// The name as it goes in the sentence, with the plural or the 's it already had. Empty = it is not a name.
-			const auto find = [&](const std::string& a_s) {
-				const auto s = bare(a_s);
-				std::string best;
-				std::size_t smallest = 99;
-				for (const auto& x : names) {  // the most alike; on a tie, the one that came first
-					const auto n2 = bare(x);
-					const bool finishAt = s.size() > 5 && s.back() == 's' && n2.back() != 's';
-					const auto root = finishAt ? s.substr(0, s.size() - 1) : s;
-					if (s.size() < 5 || never.contains({ x, s }) || never.contains({ x, root })) {
-						continue;
-					}
-					const auto a = farAway(s, n2), b = finishAt ? farAway(root, n2) : 99;
-					if (const auto d = std::min(a, b); d <= x.size() / 4 && d < smallest) {
-						smallest = d;
-						best = x + (b < a ? a_s.find("'s") != a_s.npos ? "'s" : "s" : "");
-					}
-				}
-				return best;
-			};
-			// Only joins two if neither of them is already a name alone: "me Hawthorne" does not lose the "me".
-			if (const auto one = find(p[i]); !one.empty()) {
-				e = one + Period(p[i]);
-			} else if (i + 1 < p.size() && find(p[i + 1]).empty()) {
-				if (const auto two = find(p[i] + p[i + 1]); !two.empty()) {
-					e = two + Period(p[i + 1]);
-					uses = 2;
-				}
-			}
-			r += (r.empty() ? "" : " ") + e;
-			i += uses;
-		}
-		return r;
-	}
-
 	template <class T>
 	struct Com
 	{
@@ -535,67 +441,30 @@ namespace dictation
 		int levelOf{ 0 };
 	};
 
-	// Did they call any of them? a_whom: "Hawthorne, Tessa/Tesser": after the slash, how the recognizer tends to hear the name.
-	// Returns the sentence, with the name spelled right; empty = it was not for them.
+	// Did they call any of them? a_whom: "Hawthorne, Old Tom". The names were already put right by names::Correct. Empty = it was not for them.
 	inline std::string CalledThem(const std::string& a_t, const std::string& a_whom)
 	{
-		const auto bare = [](std::string_view a_s) {
-			std::string r;
+		// Words of letters and numbers only, in lower case, with a space around each: "Hawthorne's" = " hawthorne s ".
+		const auto plain = [](std::string_view a_s) {
+			std::string r = " ";
 			for (const char c : a_s) {
 				if (const auto u = static_cast<unsigned char>(c); u >= 0x80 || (u >= 'a' && u <= 'z') || (u >= '0' && u <= '9')) {
 					r += c;
 				} else if (u >= 'A' && u <= 'Z') {
 					r += static_cast<char>(c + 32);
+				} else if (r.back() != ' ') {
+					r += ' ';
 				}
 			}
-			return r;
+			return r + (r.back() == ' ' ? "" : " ");
 		};
-		const auto cut = [](const std::string& a_s, char a_c) {
-			std::vector<std::string> v;
-			std::istringstream f(a_s);
-			for (std::string x; a_c == ' ' ? static_cast<bool>(f >> x) : static_cast<bool>(std::getline(f, x, a_c));) {
-				v.push_back(x);
-			}
-			return v;
-		};
-		auto p = cut(a_t, ' ');
-		bool calledThem = false;
-		for (const auto& one : cut(a_whom, ',')) {
-			const auto forms = cut(one, '/');
-			for (std::size_t f = 0; f < forms.size(); ++f) {
-				std::vector<std::string> target;
-				for (const auto& x : cut(forms[f], ' ')) {
-					if (auto s = bare(x); !s.empty()) {
-						target.push_back(std::move(s));
-					}
-				}
-				for (std::size_t i = 0; !target.empty() && i + target.size() <= p.size(); ++i) {
-					bool same = true;
-					std::string finishAt;
-					for (std::size_t k = 0; same && k < target.size(); ++k) {
-						const auto s = bare(p[i + k]);
-						same = s == target[k];
-						if (!same && k + 1 == target.size() && s == target[k] + "s") {
-							same = true;
-							finishAt = p[i + k].find('\'') != std::string::npos ? "'s" : "s";
-						}
-					}
-					if (!same) {
-						continue;
-					}
-					calledThem = true;
-					if (f) {
-						const auto period = Period(p[i + target.size() - 1]);
-						p[i] = NameOnly(forms[0]) + finishAt + period;
-						p.erase(p.begin() + static_cast<std::ptrdiff_t>(i) + 1, p.begin() + static_cast<std::ptrdiff_t>(i + target.size()));
-					}
-				}
+		const auto said = plain(a_t);
+		std::istringstream f(a_whom);
+		for (std::string one; std::getline(f, one, ',');) {
+			if (const auto name = plain(one); name.size() > 2 && said.find(name) != said.npos) {
+				return a_t;
 			}
 		}
-		std::string r;
-		for (const auto& x : p) {
-			r += (r.empty() ? "" : " ") + x;
-		}
-		return calledThem ? r : std::string{};
+		return {};
 	}
 }

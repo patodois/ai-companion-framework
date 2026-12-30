@@ -37,16 +37,24 @@ int main()
 		assert(r.size() == 2 && r[0].ends_with(".") && r[1].ends_with("?"));
 	}
 	{
-		const std::string n = "Hadsworth\nLantern Hills\nWalter Garvin\nBandit\nTessa\n";
-		OK(dictation::Names("Badsworth, wait here.", n) == "Hadsworth, wait here." && dictation::Names("Is that hads worth?", n) == "Is that Hadsworth?");
+		const std::string n = "Hadsworth\nTessa\n\nLantern Hills\nWalter Garvin\nBandit\nHatter\n";
+		const names::Words w{ "wait", "here", "is", "that", "worth", "it", "a", "card", "cards", "what", "do", "you", "think", "tell", "me", "attack", "the", "come", "how", "i", "look", "general", "coward", "stop", "two", "and", "hats", "on", "paper", "car", "lantern", "hills", "go", "to", "she", "tests", "test", "her", "ran", "door", "war", "dear", "he", "good" };
+		const auto fix = [&](const std::string& a_t) { return names::Correct(a_t, n, w); };
+		OK(names::FarAway(names::Sounds("cait"), names::Sounds("kate")) < 0.1F && names::Sounds("phone") == "fon" && names::Sounds("dance") == names::Sounds("danse") && names::Sounds("strange") == "stranj");
+		OK(fix("Hadler, come here.") == "Hadsworth, come here." && fix("Hey hadswur, how do I look?") == "Hey Hadsworth, how do I look?" && fix("Hey Tesser, come here.") == "Hey Tessa, come here." && fix("What do you think, Had is worth?") == "What do you think, Hadsworth?");
+		OK(fix("Coward, stop it.") == "Coward, stop it." && fix("General, come here.") == "General, come here." && fix("Tell her to go.") == "Tell her to go." && fix("She tests it.") == "She tests it.");
+		OK(fix("Go to Lantern Hills.") == "Go to Lantern Hills." && fix("Go to Lanton Hill.") == "Go to Lantern Hills." && fix("Attack the Bendit!") == "Attack the Bandit!" && fix("What do you think, T. Sa?") == "What do you think, Tessa?" && fix("I have a TV.") == "I have a TV.");
+		OK(names::Correct("Vem aqui, Hadsuorte.", n, w) == "Vem aqui, Hadsworth." && names::Correct("Ele foi embora ontem.", n, w) == "Ele foi embora ontem." && names::Correct("Gehe zum Banditen.", n, w, "de") == "Gehe zum Banditen.");
+		OK(names::Correct("Badsworth, wait here.", n, w) == "Hadsworth, wait here." && names::Correct("Is that hads worth?", n, w) == "Is that Hadsworth?");
 		const std::string m = "Warder\nWardens\nLantern Hills\nWarder = warded, war dear\nTimber Wolf = x\r\n";
-		OK(dictation::Names("He warded the door, war dear.", m) == "He warded the door, war dear." && dictation::Names("The wardenz ran", m) == "The Wardens ran" && dictation::Names("a wardar", m) == "a Warder");
-		OK(dictation::Names("Hadsworth's and Badsworths, two bandits.", n) == "Hadsworth's and Hadsworths, two Bandits.");
+		OK(names::Correct("He warded the door, war dear.", m, w) == "He warded the door, war dear." && names::Correct("The wardenz ran", m, w) == "The Wardens ran" && names::Correct("a wardar", m, w) == "a Warder");
+		OK(names::Correct("Hadsworth's and Badsworths, two bandits.", n, w) == "Hadsworth's and Hadsworths, two Bandits.");
 		OK(dictation::NameList(m, 9) == "Warder, Wardens, Lantern Hills, Timber Wolf" && dictation::NameList(m, 1) == "Warder" && dictation::NameList("", 9).empty());
 		{
-			const std::string q = "Hadsworth, Tessa/Tesser/Tess her, Old Tom";
+			const std::string q = "Hadsworth, Tessa, Old Tom";
 			OK(dictation::CalledThem("Hadsworth, wait here.", q) == "Hadsworth, wait here." && dictation::CalledThem("Wait for old Tom!", q) == "Wait for old Tom!");
-			OK(dictation::CalledThem("Hey, tesser, look.", q) == "Hey, Tessa, look." && dictation::CalledThem("Ask Tess her, now", q) == "Ask Tessa, now" && dictation::CalledThem("It is Hadsworth's hat", q) == "It is Hadsworth's hat");
+			OK(dictation::CalledThem("It is Hadsworth's hat", q) == "It is Hadsworth's hat" && dictation::CalledThem("hey tessa", q) == "hey tessa" && dictation::CalledThem("Hadsworthy hats", q).empty());
+			OK(names::Correct("Tesser, come here.", "Hadsworth, Tessa\n\nBandit\n", w) == "Tessa, come here." && names::Correct("Hadler, come here.", "Hadsworth, Tessa\n\nBandit\n", w) == "Hadsworth, come here.");
 			OK(dictation::CalledThem("Wait here, Tom.", q).empty() && dictation::CalledThem("", q).empty() && dictation::CalledThem("Hadsworth", "").empty());
 			// Silence, sentence, silence, sentence, a click; ears covered at the end.
 			std::vector<std::int16_t> sound;
@@ -100,9 +108,9 @@ int main()
 			e.silence = 0.5F;
 			OK(std::abs(proof(0, 2, 5, 3000, 40, e).first - 0.5F) < 0.1F);  // already started talking
 		}
-		OK(dictation::Names("Hards worth what do you think", n) == "Hadsworth what do you think");
-		OK(dictation::Names("tell me Hadsworth", n) == "tell me Hadsworth" && dictation::Names("Attack the bandit", n) == "Attack the Bandit");
-		OK(dictation::Names("is it worth a card", n) == "is it worth a card" && dictation::Names("a paper on the car", n) == "a paper on the car" && dictation::Names("", n).empty() && dictation::Names("wait here", "") == "wait here");
+		OK(names::Correct("Hards worth what do you think", n, w) == "Hadsworth what do you think");
+		OK(names::Correct("tell me Hadsworth", n, w) == "tell me Hadsworth" && names::Correct("Attack the bandit", n, w) == "Attack the Bandit");
+		OK(names::Correct("is it worth a card", n, w) == "is it worth a card" && names::Correct("a paper on the car", n, w) == "a paper on the car" && names::Correct("", n, w).empty() && names::Correct("wait here", "", w) == "wait here");
 	}
 	json::ValueOf v;
 	const std::string j1 = R"({"choices":[{"delta":{"content":"Ol\u00e1 \ud83d\ude00 \"sir\"\n"}}],"n":-1.5e2,"x":null,"b":true})";
