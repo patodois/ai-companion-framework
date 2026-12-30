@@ -8,7 +8,7 @@ This is a program that runs quietly beside a game. The game tells it what is goi
 
 It belongs to no game in particular. Any game or mod can use it.
 
-> **Still in development.** There is no download yet: [build it](docs/BUILDING.md), it takes one command.
+> **Still in development.** It works, but it is not finished, and things may change from one day to the next. There is no download yet: [build it](docs/BUILDING.md), it takes one command.
 
 | You are | You need |
 |---|---|
@@ -45,7 +45,7 @@ The player chooses:
 | | |
 |---|---|
 | **Online, with a key** | DeepSeek, OpenRouter, OpenAI or Claude, paid from the player's own account there |
-| **Online, with a plan** | The ChatGPT plan the player already has or a Fiandra account |
+| **Online, with a plan** | The ChatGPT plan the player already has. A Fiandra account will be another way in, but it is not open yet |
 | **On the PC** | Ollama or LM Studio, with no key |
 | **Any other** | A service that speaks the OpenAI chat, OpenAI Responses or Anthropic Messages format |
 

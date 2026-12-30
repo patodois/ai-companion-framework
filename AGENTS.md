@@ -48,7 +48,7 @@ Everything is in English: names, comments, log lines, setting names, file names 
 3. **Never commit** keys, recordings, voice samples or paths of your own PC. Nothing the player says goes into a log.
 4. **The key only travels encrypted**, and only to the address the player chose. A model on the same PC is the one exception. Never print the key, not even in part.
 5. **Text for the model:** state facts and let it decide. Do not force length, questions or mood, and do not give sample lines. The rules come first and stay identical between lines, so the provider can cache them; what changes goes last. Changing one character of the fixed text changes every game that uses it.
-6. **Everything that comes from outside is untrusted**: what the model writes, tags included, and what the player types. `SemSinais` keeps typed text from passing for a tag or for one of our notes.
+6. **Everything that comes from outside is untrusted**: what the model writes, tags included, and what the player types. `WithoutSigns` keeps typed text from passing for a tag or for one of our notes.
 7. **The program must never bother the game.** If the voice, the model or the network fails, the player gets a short notice and the game goes on.
 8. **Two files are under the MIT license**, `common/protocol.h` and `examples/talk.py`. Everything else is under the GPL. Never move code from the rest of the repository into those two.
 
@@ -57,7 +57,7 @@ Everything is in English: names, comments, log lines, setting names, file names 
 - **A new setting:** read it with `Ini`, give it a neutral default, and add it to the settings in `docs/PROTOCOL.md`.
 - **A new tag the model can write:** a rule that explains it, sent only when the game offers it; its case where the stream is read; its message in `docs/PROTOCOL.md`.
 - **A new thing a game can tell:** a `World.` or `Game.` key, so that nothing changes for games that do not send it.
-- **A new error the player can see:** `Explica`, in one plain sentence that says what to do.
+- **A new error the player can see:** `Explain`, in one plain sentence that says what to do.
 
 ## Before you say it works
 
