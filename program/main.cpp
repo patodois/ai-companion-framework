@@ -1937,6 +1937,59 @@ namespace
 		return g_viewFrom == a_id ? std::exchange(g_view, {}) : vision::Packet{};
 	}
 
+	std::string Message(const char* a_whom, const std::string& a_t) { return "{\"role\":\"" + std::string(a_whom) + "\",\"content\":" + json::Quotes(a_t) + "}"; }
+
+	// Each exchange as it goes to the model.
+	std::vector<std::string> Exchanges(const memory::Knows& a_k, bool a_speech)
+	{
+		std::vector<std::string> r;
+		for (const auto& t : a_k.exchanges) {
+			r.push_back("," + Message("user", memory::Heard(t.heard) + (t.when.empty() || !a_speech ? "" : "[" + t.when + "]\n") + "Player: " + t.playerId) + "," + Message("assistant", t.companionId));
+		}
+		return r;
+	}
+
+	// Never go over the context agreed with who serves the model: four leave at a time, so the beginning of the request does not change all the time.
+	// Returns how many of the oldest stay out, and the letters of all that goes.
+	std::pair<std::size_t, std::size_t> LeftOut(const std::vector<std::string>& a_before, std::size_t a_letters, int a_reserved)
+	{
+		const auto fits = Letters(ContextOf() - a_reserved);
+		auto outside = memory::Outside(a_before.size(), Filled() + (Recall() ? memory::BLOCK : 0));
+		for (std::size_t i = outside; i < a_before.size(); ++i) {
+			a_letters += a_before[i].size();
+		}
+		while (a_letters > fits && outside < a_before.size()) {
+			for (const auto finishAt = std::min(outside + 4, a_before.size()); outside < finishAt; ++outside) {
+				a_letters -= a_before[outside].size();
+			}
+		}
+		return { outside, a_letters };
+	}
+
+	// How much of the context this character uses, for the game to show beside the setting.
+	void SayUse(const Moment& a_m, int a_tokens, bool a_measured)
+	{
+		const bool account = UsesAccount();
+		ComeBack(channel::kUse, a_m.loadId, a_m.whom, std::to_string(a_tokens) + "\t" + std::to_string(account ? account::CONTEXT_TOKENS : g_localContext.load()) + "\t" + (account ? "1" : "0") + "\t" + (a_measured ? "1" : "0"));
+	}
+
+	// Before the first line there is nothing to measure: it is estimated from what would go, without what is around the player.
+	void Measure(const Moment& a_m)
+	{
+		if (a_m.whom.empty() || !fs::exists(g_whoTheyAre / a_m.whom / "profile.txt")) {
+			return;
+		}
+		memory::Knows knows;
+		{
+			std::scoped_lock l(g_headsGuard);
+			const auto& c = Bring(a_m);
+			knows = memory::Until(c.items, c.lastOf);
+		}
+		const auto beginning = Message("system", Rules(a_m.whom) + "\n" + LoadFile(g_whoTheyAre / a_m.whom / "profile.txt") + (Recall() ? "\n\n" + memory::Block(knows, Portrait()) : ""s));
+		const auto letters = LeftOut(Exchanges(knows, true), beginning.size(), VoiceBreath().Tokens()).second;
+		SayUse(a_m, static_cast<int>(static_cast<double>(letters) * 0.9 / g_lettersPerToken), false);
+	}
+
 	void Line(const channel::Packet& a_q)
 	{
 		const bool remark = a_q.kind == channel::kComment;
@@ -2020,28 +2073,14 @@ namespace
 			knows.facts.clear();
 			knows.moments.clear();
 		}
-		const auto msg = [](const char* a_whom, const std::string& a_t) { return "{\"role\":\"" + std::string(a_whom) + "\",\"content\":" + json::Quotes(a_t) + "}"; };
+		const auto msg = Message;
 		const auto breath = VoiceBreath();
 		const auto language = LanguageName(knows.exchanges, remark ? std::string{} : a_q.text);
 		const auto lastOne = std::string(memory::Heard(moment.heard) + (situation.empty() ? "" : "[Situation: " + situation + (speech && Portrait() ? UNKNOWN_OPTION : "") + "]\n") + (speech ? LanguageNote(language) : "") + (remark ? RemarkRequest(a_q.text) : "Player: " + a_q.text));
 		const auto beginning = msg("system", Rules(whom) + "\n" + LoadFile(g_whoTheyAre / whom / "profile.txt") + (notes.empty() ? "" : "\n\n" + notes));
-		std::vector<std::string> before;
-		for (const auto& t : knows.exchanges) {
-			before.push_back("," + msg("user", memory::Heard(t.heard) + (t.when.empty() || !speech ? "" : "[" + t.when + "]\n") + "Player: " + t.playerId) + "," + msg("assistant", t.companionId));
-		}
-		// Never go over the context agreed with who serves the model: four leave at a time, so the beginning of the request does not change all the time.
+		const auto before = Exchanges(knows, speech);
 		const auto assemble = [&](const std::string& a_finishAt, std::size_t a_endLetters, int a_reserveSize) {
-			const auto fits = Letters(ContextOf() - breath.Tokens() - a_reserveSize);
-			auto outside = memory::Outside(before.size(), Filled() + (Recall() ? memory::BLOCK : 0));
-			auto letters = beginning.size() + a_endLetters;
-			for (std::size_t i = outside; i < before.size(); ++i) {
-				letters += before[i].size();
-			}
-			while (letters > fits && outside < before.size()) {
-				for (const auto finishAt = std::min(outside + 4, before.size()); outside < finishAt; ++outside) {
-					letters -= before[outside].size();
-				}
-			}
+			const auto outside = LeftOut(before, beginning.size() + a_endLetters, breath.Tokens() + a_reserveSize).first;
 			auto ms = beginning;
 			for (std::size_t i = outside; i < before.size(); ++i) {
 				ms += before[i];
@@ -2236,6 +2275,9 @@ namespace
 			g_lettersPerToken = std::clamp(static_cast<double>(body.size()) / input * 0.9, 1.0, 3.0);
 		}
 		g_account.output += output;
+		if (input > 0 && !looked) {
+			SayUse(moment, input, true);
+		}
 		// Neither the question nor the answer goes to the log.
 		Log("model: code %d, first word in %.2f s, total %.2f s, input %d (%d repeated), output %d, line %d of the session%s", code, firstOf, static_cast<double>(GetTickCount64() - now) / 1000.0, input, repeated, output, inThis, looked == 1 ? ", with an image" : "");
 		if (m.account && code == 402) {
@@ -2461,6 +2503,10 @@ namespace
 					Prepare(q.text, q.extra != "0");
 				}
 				std::thread([] { CheckContext(ReadModel()); }).detach();
+				continue;
+			}
+			if (q.kind == channel::kMeasure) {
+				std::thread([t = q.extra] { Measure(ReadMoment(t)); }).detach();
 				continue;
 			}
 			g_turn = q.id;  // anything else silences what was in progress

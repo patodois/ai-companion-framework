@@ -91,6 +91,7 @@ Keys for this message. All are optional, and without them the framework speaks o
 | 1 | Line | what the player said | see *A line* |
 | 6 | Remark | what just happened, then byte `1F`, then the line your game would have said (may be empty) | the size of the recording, a line break, the recording as WAV (size `0` for none), then the same as a line |
 | 7 | Picture | `width height` | the pixels, blue, green, red, from the top, without padding; empty = no picture |
+| 24 | Measure | | the first two lines of *A line*: how much of the context this character uses. Answered with Context use; nothing goes to the model |
 | 2 | Forget | | the player loaded another save: stop what is going on |
 | 5 | Microphone | `1` record one line, `0` done speaking, `x` cancel; `2` stay open and send every line heard, `-` cover the ears, `+` uncover them; `id` is the number of this recording | names that may be spoken, one per line, so a misheard one is written right. First who is being talked to, then whoever is near, then an empty line and all the others: the closer, the easier a word becomes that name. `Name = word, two words` lists what must never become it; rarely needed. With `2`, the first line says who can be called, as in `Ann, Old Bob`, and lines that name nobody come back as an empty Dictation. An empty first line sends everything, and the names start on the second |
 
@@ -125,6 +126,7 @@ A remark is a line nobody asked for: something happened, and the character may s
 | 18 | No remark | this remark will not come; your game may say its own line | |
 | 13 | Notice | a short message for the player | |
 | 23 | Engine | `loading` when the voice engine starts to open, then `ready`, or `off` if it did not open. Opening it is heavy: tell the player, so that a slow moment has an explanation. | |
+| 25 | Context use | the character; `id` is `load` | `tokens`, a tab, the most the service or the loaded model takes (`0` = only the size chosen in the settings), a tab, `1` if the chosen size does not count, a tab, `1` if the service counted the tokens or `0` if they are an estimate. It also comes by itself after each answer |
 | 15 | Memory | the character; `id` is `load` | the number to keep in the save |
 | 16 | Dictation | what the player said to the microphone | why it failed, if it did |
 | 20 | Level | microphone volume from `0` to `100`; `-` = stopped listening, writing it down | |
