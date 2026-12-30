@@ -855,13 +855,6 @@
 				FillRect(dc, &a, line);
 				FillRect(dc, &b, line);
 				DeleteObject(line);
-				RECT t{ P(32), r.bottom - P(38), r.right - P(32), r.bottom - P(10) };
-				SetBkMode(dc, TRANSPARENT);
-				SetTextColor(dc, RGB(168, 178, 170));
-				const auto before = SelectObject(dc, g_font);
-				DrawTextW(dc, IniValue(L"Window", L"title", L"AI Companion Framework").c_str(), -1, &t, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
-				DrawTextW(dc, L"Opened from the game's menu", -1, &t, DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_NOPREFIX);
-				SelectObject(dc, before);
 				EndPaint(a_w, &q);
 				return 0;
 			}
@@ -922,7 +915,7 @@
 		}
 		Dress();
 		// Three services one below the other: on a small screen everything shrinks a little, so the window always fits.
-		const int height = 126 + 254 + 206 + (HasSection(kAccount) ? 206 : 0);
+		const int height = 96 + 254 + 206 + (HasSection(kAccount) ? 206 : 0);
 		RECT screen{};
 		SystemParametersInfoW(SPI_GETWORKAREA, 0, &screen, 0);
 		g_dpi = std::clamp(MulDiv(static_cast<int>(screen.bottom - screen.top), 96, height + 40), 72, static_cast<int>(GetDpiForSystem()));
