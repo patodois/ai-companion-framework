@@ -1080,6 +1080,13 @@ namespace
 	{
 		if (const auto t = WhichTone(); !t.model.empty()) {
 			std::thread([t] { StartTone(t); }).detach();
+		} else {  // turned off: it leaves the card at once
+			std::scoped_lock l(g_tone.guard);
+			g_tone.ready = false;
+			if (g_tone.process) {
+				TerminateProcess(g_tone.process, 0);
+				CloseHandle(std::exchange(g_tone.process, nullptr));
+			}
 		}
 	}
 	std::string ToneOf(const std::vector<std::int16_t>& a_sound, const std::string& a_words)
