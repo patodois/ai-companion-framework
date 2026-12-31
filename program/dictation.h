@@ -148,6 +148,19 @@ namespace dictation
 		return r;
 	}
 
+	// The marks of each piece of a line, "whispering" and "sigh, whispering", in one: "whispering, sigh". Three at most, as above.
+	inline std::string JoinMarks(const std::vector<std::string>& a_pieces)
+	{
+		std::string raw;
+		for (const auto& x : a_pieces) {
+			std::istringstream f(x);
+			for (std::string l; std::getline(f, l, ',');) {
+				raw += "[" + l.substr(std::min(l.size(), l.find_first_not_of(' '))) + "]";
+			}
+		}
+		return MarksOf(raw);
+	}
+
 	// For the model that accepts a list before listening. The separator is the comma.
 	inline std::string NameList(const std::string& a_nameList, std::size_t a_max)
 	{

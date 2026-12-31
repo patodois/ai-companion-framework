@@ -70,6 +70,7 @@ int main()
 			OK(went.size() == 2 && went[0] > 1.3 && went[0] < 2.1 && went[1] > 0.8 && went[1] < 1.6 && tall > 20 && v.LevelOf() == 0 && v.Stored() <= 16000 * 2 + 3200 && filled < 16000 * 5);
 		}
 		OK(dictation::MarksOf("[Whispering]Who is there?[/Whispering] [Pause_long] [Accent='portuguese'] [Sigh][Whispering]") == "whispering, sigh");
+		OK(dictation::JoinMarks({ "whispering", "", "sigh, whispering" }) == "whispering, sigh" && dictation::JoinMarks({}).empty() && dictation::JoinMarks({ "", "" }).empty());
 		OK(dictation::MarksOf("[Calm] Fine.").empty() && dictation::MarksOf("no marks [").empty() && dictation::MarksOf("[<do:stop>] [x] [Very_Happy]") == "very happy" && dictation::MarksOf("[sad][angry][gasp][cough]") == "sad, angry, gasp");
 		OK(dictation::Brief("Brazilian Portuguese") == "pt" && dictation::Brief("").empty());
 		{

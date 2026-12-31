@@ -1132,16 +1132,24 @@ namespace
 			std::scoped_lock l(g_tonedGuard);
 			all.swap(g_toned);
 		}
-		for (auto i = all.rbegin(); i != all.rend(); ++i) {
-			if (a_line.find(i->words) != a_line.npos) {
-				const auto t = GetTickCount64();
-				const bool came = i->tone.wait_for(std::chrono::seconds(IniValue(L"Microphone", L"tone", L"off") == L"cpu" ? 6 : 2)) == std::future_status::ready;
-				const auto marks = came ? i->tone.get() : ""s;
-				Log("tone: waited %.2f s%s", static_cast<double>(GetTickCount64() - t) / 1000.0, came ? "" : ", and went without it");
-				return marks.empty() ? a_line : "[" + marks + "] " + a_line;
+		// A line can be said in pieces: the call with the name, and then the rest. The marks of all of them go.
+		const auto t = GetTickCount64();
+		const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(IniValue(L"Microphone", L"tone", L"off") == L"cpu" ? 6 : 2);
+		std::vector<std::string> marks;
+		bool any = false, came = true;
+		for (const auto& i : all) {
+			if (a_line.find(i.words) != a_line.npos) {
+				any = true;
+				const bool ready = i.tone.wait_until(limit) == std::future_status::ready;
+				came = came && ready;
+				marks.push_back(ready ? i.tone.get() : ""s);
 			}
 		}
-		return a_line;
+		if (any) {
+			Log("tone: waited %.2f s%s", static_cast<double>(GetTickCount64() - t) / 1000.0, came ? "" : ", and went without all of it");
+		}
+		const auto whole = dictation::JoinMarks(marks);
+		return whole.empty() ? a_line : "[" + whole + "] " + a_line;
 	}
 
 	// ------------------------------------------------------------ conversation
