@@ -21,6 +21,7 @@
 				StartScribe(scribe);
 			}
 		});
+		WarmTone();
 		auto like = ListenSettings();
 		like.silence = like.silence > 0 ? like.silence : 1.5F;  // there is no button to hold here
 		dictation::Voice voice(like.sensitivity);
@@ -53,7 +54,11 @@
 				if (!scribe.model.empty() && !StartScribe(scribe)) {
 					r->stateOf += L" Your speech model did not start, so Windows wrote this down.";
 				}
-				r->text = !text.empty() ? L"\u201C" + W(text) + L"\u201D" : W(errorText.empty() ? "No words were understood." : errorText);
+				if (const auto t = WhichTone(); !t.model.empty()) {
+					StartTone(t);  // here it may take its time
+				}
+				const auto tone = ToneOf(voice.Cut(sound, dictation::EARLY), text);
+				r->text = !text.empty() ? L"\u201C" + W(text) + L"\u201D" + (tone.empty() ? L"" : L" [" + W(tone) + L"]") : W(errorText.empty() ? "No words were understood." : errorText);
 			}
 		}
 		if (warm.joinable()) {

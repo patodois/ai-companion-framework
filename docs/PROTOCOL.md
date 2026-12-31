@@ -169,6 +169,7 @@ Send them right after the hello, and again when the player changes something. Wh
 | `Microphone.enabled` | `0` | Off means it is never opened. |
 | `Microphone.input` | empty | The input, by its Windows id. The microphone window writes it to the player's `settings.ini`; empty = the Windows default. |
 | `Microphone.engine`, `Microphone.device` | `best`, `cpu` | Which speech model, of those the player has: see [MODELS.md](MODELS.md). |
+| `Microphone.tone` | `off` | `gpu` or `cpu` = a second model hears how the player said it, and the line reaches the character as `[whispering] Who is there?`. The game does nothing else: the words come back as always, and the tone joins them when they return as a line. Needs the model in [MODELS.md](MODELS.md#the-tone-of-the-voice). |
 | `Microphone.words` | empty | A text file with the everyday words of English as people say them in your game, one per line, in lower case, without its names. A word that is not there is more likely to be a misheard name. Without it, only what was written with a capital letter can be one. |
 | `Microphone.silence`, `Microphone.giveUp`, `Microphone.longest`, `Microphone.sensitivity` | `0`, `8`, `30`, `5` | Seconds of silence that end the recording (`0` = never), seconds before giving up when nobody speaks, the longest recording, and how loud speech must be. |
 

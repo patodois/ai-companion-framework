@@ -61,6 +61,24 @@ The game can send the names of its world with each recording. Words that come ou
 
 Then open the microphone window and press **Test**. It shows what was understood, and says so when the model did not start: the `family` is probably wrong, or your audio.cpp is older than the model.
 
+## The tone of the voice
+
+Optional: a second model that hears whispering, laughter, shouting, sighs and moods. It goes in `engine\speech` with a name that starts with `kitten-asr-small`, and `Microphone.tone` turns it on.
+
+| | |
+|---|---|
+| Model | [Kitten ASR Small Enhanced](https://huggingface.co/KittenML/kitten-asr-small-enhanced), Apache 2.0 |
+| Family in audio.cpp | `qwen3_asr` |
+| Tested with | audio.cpp 0.9.9 and 0.9.10 |
+
+There is no ready-made file. To convert it, with `audiocpp_gguf.exe` from the audio.cpp 0.9.10 zip:
+
+1. Download the whole model into a folder, here `kitten`.
+2. In its `config.json`, change `kitten_asr` to `qwen3_asr` and `KittenASR` to `Qwen3ASR`.
+3. In the folder of audio.cpp, run:
+
+       audiocpp_gguf.exe --input kitten\model.safetensors --root kitten --family qwen3_asr --model-spec model_specs\qwen3_asr.json --type q8_0 --output kitten-asr-small-q8_0.gguf
+
 ## If it does not work
 
 `AICompanionFramework-program.log` says which file is missing, or that the engine closed. Take the lines out of `settings.ini` to go back to the usual models. The game has to be started again after a change.

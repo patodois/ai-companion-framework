@@ -39,6 +39,9 @@ namespace dictation
 		float sensitivity{ 5 };       // 1 (only a loud, close voice) to 10 (even a whisper)
 	};
 
+	// A laugh or a sigh often comes before the words, and too low to count as a voice: whoever listens for the tone gets this much more, 1.5 s.
+	constexpr std::size_t EARLY = 75;
+
 	// When the person started talking and how long ago they went quiet. Compares every 20 ms with the background noise of the last seconds,
 	// so a fan and low music do not count as a voice.
 	class Voice
@@ -92,12 +95,12 @@ namespace dictation
 			inARow = 0;
 		}
 		// Only the part with a voice, with a breath on both sides.
-		std::vector<std::int16_t> Cut(const std::vector<std::int16_t>& a_s) const
+		std::vector<std::int16_t> Cut(const std::vector<std::int16_t>& a_s, std::size_t a_before = 15) const
 		{
 			if (!spoke) {
 				return a_s;
 			}
-			const auto origin = std::min((beginning > 75 ? beginning - 15 : 0) * STEP, a_s.size()), until = std::min((finishAt + 20) * STEP, a_s.size());
+			const auto origin = std::min((beginning > EARLY ? beginning - std::min(a_before, EARLY) : 0) * STEP, a_s.size()), until = std::min((finishAt + 20) * STEP, a_s.size());
 			return { a_s.begin() + static_cast<std::ptrdiff_t>(origin), a_s.begin() + static_cast<std::ptrdiff_t>(std::max(origin, until)) };
 		}
 
@@ -117,6 +120,33 @@ namespace dictation
 	}
 
 	inline std::string Period(const std::string& a_p) { return !a_p.empty() && std::string_view(".,!?;:").find(a_p.back()) != std::string_view::npos ? std::string(1, a_p.back()) : std::string{}; }
+
+	// "[Whispering]Who is there?[/Whispering] [Pause_long]" = "whispering": how it was said, in the order heard. An ordinary voice has no mark;
+	// pauses and accents say nothing about the moment. Three are enough, and what does not look like a mark stays out.
+	inline std::string MarksOf(std::string_view a_raw)
+	{
+		std::vector<std::string> v;
+		for (std::size_t i = 0; v.size() < 3 && (i = a_raw.find('[', i)) != a_raw.npos;) {
+			const auto until = a_raw.find(']', i);
+			if (until == a_raw.npos) {
+				break;
+			}
+			std::string t(a_raw.substr(i + 1, until - i - 1));
+			i = until;
+			for (auto& c : t) {
+				c = c == '_' ? ' ' : c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c;
+			}
+			const bool aMark = t.size() >= 3 && t.size() <= 24 && std::all_of(t.begin(), t.end(), [](char c) { return c == ' ' || (c >= 'a' && c <= 'z'); });
+			if (aMark && !t.starts_with("pause") && !t.starts_with("accent") && t != "calm" && t != "neutral" && std::find(v.begin(), v.end(), t) == v.end()) {
+				v.push_back(std::move(t));
+			}
+		}
+		std::string r;
+		for (const auto& x : v) {
+			r += (r.empty() ? "" : ", ") + x;
+		}
+		return r;
+	}
 
 	// For the model that accepts a list before listening. The separator is the comma.
 	inline std::string NameList(const std::string& a_nameList, std::size_t a_max)
@@ -403,6 +433,7 @@ namespace dictation
 		std::vector<std::int16_t> Hear(const std::int16_t* a_p, std::size_t a_n, bool a_deaf)
 		{
 			std::vector<std::int16_t> sentence;
+			early.clear();
 			sound.insert(sound.end(), a_p, a_p + a_n);
 			levelOf = 0;
 			for (; iHeard + STEP <= sound.size(); iHeard += STEP) {
@@ -415,14 +446,16 @@ namespace dictation
 				if (voice.Spoke() && (voice.Silent() >= silence || static_cast<float>(n - voice.Beginning()) * 0.02F >= maximum)) {
 					if (voice.FinishAt() - voice.Beginning() >= 12) {  // a quarter of a second: less than that is not a word
 						const auto origin = std::max(voice.Beginning(), takenOut + 15) - 15 - takenOut, until = voice.FinishAt() + 20 - takenOut;
+						const auto sooner = std::max(voice.Beginning(), takenOut + EARLY) - EARLY - takenOut;
+						early.assign(sound.begin() + static_cast<std::ptrdiff_t>(sooner * STEP), sound.begin() + static_cast<std::ptrdiff_t>(std::max(sooner, origin) * STEP));
 						sentence.assign(sound.begin() + static_cast<std::ptrdiff_t>(origin * STEP), sound.begin() + static_cast<std::ptrdiff_t>(std::min(until * STEP, iHeard + STEP)));
 					}
 					voice.Restart();
 					levelOf = 0;
 				}
 			}
-			// Outside a sentence, only the last half second stays in memory.
-			if (constexpr std::size_t STORE = 25; !voice.Spoke() && iHeard / STEP > STORE) {
+			// Outside a sentence, only the last two seconds stay in memory.
+			if (constexpr std::size_t STORE = EARLY + 25; !voice.Spoke() && iHeard / STEP > STORE) {
 				const auto k = iHeard / STEP - STORE;
 				sound.erase(sound.begin(), sound.begin() + static_cast<std::ptrdiff_t>(k * STEP));
 				iHeard -= k * STEP;
@@ -432,10 +465,11 @@ namespace dictation
 		}
 		int LevelOf() const { return levelOf; }  // 0 = nobody is talking
 		std::size_t Stored() const { return sound.size(); }
+		const std::vector<std::int16_t>& Early() const { return early; }  // what came right before the sentence just returned
 
 	private:
 		Voice voice;
-		std::vector<std::int16_t> sound;
+		std::vector<std::int16_t> sound, early;
 		std::size_t iHeard{ 0 }, takenOut{ 0 }, n{ 0 };  // in sound; steps already thrown away; steps in all
 		float silence, maximum;
 		int levelOf{ 0 };

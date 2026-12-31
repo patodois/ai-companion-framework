@@ -35,6 +35,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -971,63 +972,67 @@ namespace
 		return r;
 	}
 
-	std::mutex g_scribeGuard;
-	int g_scribePort = 0;
-	bool StartScribe(const Chosen& a_e)
+	// An engine that listens. There are two at most: one for the words, one for the tone.
+	struct Listener
 	{
-		static HANDLE process = nullptr;
-		static std::wstring which;
-		static int failures = 0;
-		std::scoped_lock l(g_scribeGuard);
-		const bool cpu = IniValue(L"Microphone", L"device", L"cpu") != L"gpu";
-		const auto wants = a_e.model + (cpu ? L"|cpu" : L"|gpu");
-		if (process && WaitForSingleObject(process, 0) == WAIT_TIMEOUT) {
-			if (which == wants) {
+		std::mutex guard;
+		HANDLE process{ nullptr };
+		std::wstring which;
+		int failures{ 0 }, port{ 0 };
+		std::atomic<bool> ready{ false };
+	};
+	Listener g_words, g_tone;
+
+	bool StartListener(Listener& a_l, const Chosen& a_e, bool a_cpu)
+	{
+		std::scoped_lock l(a_l.guard);
+		const auto wants = a_e.model + (a_cpu ? L"|cpu" : L"|gpu");
+		if (a_l.process && WaitForSingleObject(a_l.process, 0) == WAIT_TIMEOUT) {
+			if (a_l.which == wants) {
 				return true;
 			}
-			TerminateProcess(process, 0);
+			TerminateProcess(a_l.process, 0);
 		}
-		if (process) {
-			CloseHandle(std::exchange(process, nullptr));
+		a_l.ready = false;
+		if (a_l.process) {
+			CloseHandle(std::exchange(a_l.process, nullptr));
 		}
-		if (failures >= 3 && which == wants) {
+		if (a_l.failures >= 3 && a_l.which == wants) {
 			return false;  // always crashes: the one from Windows stays
 		}
-		failures = which == wants ? failures : 0;
-		which = wants;
-		g_scribePort = FreePort();
-		auto line = L"\"" + a_e.engine + L"\" --no-ui --host 127.0.0.1 --port " + std::to_wstring(g_scribePort) + L" --backend " + (cpu ? L"cpu"s : IniValue(L"Voice", L"backend", L"vulkan")) +
-		             L" --threads " + std::to_wstring(std::clamp(_wtoi(IniValue(L"Microphone", L"threads", L"4").c_str()), 1, 16)) + L" --model \"" + a_e.model + L"\" --model-id scribe --task asr --mode offline --family " + a_e.family + L" --idle-unload-ms 600000";  // ten minutes without use: gives the memory back
+		a_l.failures = a_l.which == wants ? a_l.failures : 0;
+		a_l.which = wants;
+		a_l.port = FreePort();
+		auto line = L"\"" + a_e.engine + L"\" --no-ui --host 127.0.0.1 --port " + std::to_wstring(a_l.port) + L" --backend " + (a_cpu ? L"cpu"s : IniValue(L"Voice", L"backend", L"vulkan")) +
+		            L" --threads " + std::to_wstring(std::clamp(_wtoi(IniValue(L"Microphone", L"threads", L"4").c_str()), 1, 16)) + L" --model \"" + a_e.model + L"\" --model-id scribe --task asr --mode offline --family " + a_e.family + L" --idle-unload-ms 600000";  // ten minutes without use: gives the memory back
 		const auto t = GetTickCount64();
 		bool closed = false;
-		process = StartEngine(a_e.engine, line, g_scribePort, closed);
-		failures += process ? 0 : 1;
-		Log("transcription: %s %s in %.1f s, %s", U8(fs::path(a_e.model).stem().wstring()).c_str(), process ? "ready" : "did not start", static_cast<double>(GetTickCount64() - t) / 1000.0, cpu ? "on the processor" : "on the card");
-		return process != nullptr;
+		a_l.process = StartEngine(a_e.engine, line, a_l.port, closed);
+		a_l.failures += a_l.process ? 0 : 1;
+		a_l.ready = a_l.process != nullptr;
+		Log("transcription: %s %s in %.1f s, %s", U8(fs::path(a_e.model).stem().wstring()).c_str(), a_l.process ? "ready" : "did not start", static_cast<double>(GetTickCount64() - t) / 1000.0, a_cpu ? "on the processor" : "on the card");
+		return a_l.process != nullptr;
 	}
+	bool StartScribe(const Chosen& a_e) { return StartListener(g_words, a_e, IniValue(L"Microphone", L"device", L"cpu") != L"gpu"); }
 
-	// False = the model did not work. The sound only goes to this PC, and never to a file.
-	bool TranscribeHere(const Chosen& a_e, const std::vector<std::int16_t>& a_sound, const std::string& a_language, const std::string& a_nameList, std::string& a_content)
+	// The sound and what goes with it, to an engine that is already open. False = it did not work.
+	bool AskListener(int a_port, const std::vector<std::int16_t>& a_sound, const std::string& a_language, const std::string& a_prompt, int a_waiting, std::string& a_content)
 	{
-		if (a_e.model.empty() || !StartScribe(a_e)) {
-			return false;
-		}
 		util::Wav w;
 		w.rate = dictation::RATE;
 		w.samples = a_sound;
 		const auto part = [](const char* a_n) { return "--aicompanion\r\nContent-Disposition: form-data; name=\""s + a_n + "\""; };
 		auto body = part("model") + "\r\n\r\nscribe\r\n";
-		if (!a_language.empty() && a_e.family == L"cohere_asr2") {
+		if (!a_language.empty()) {
 			body += part("language") + "\r\n\r\n" + a_language + "\r\n";
 		}
-		// The names of the game, before listening. The engine that does not use the list yet ignores it.
-		if (const auto l = a_e.family == L"cohere_asr2" ? dictation::NameList(a_nameList, 500) : ""s; !l.empty()) {
-			body += part("prompt") + "\r\n\r\n" + l + "\r\n";
+		if (!a_prompt.empty()) {
+			body += part("prompt") + "\r\n\r\n" + a_prompt + "\r\n";
 		}
 		body += part("file") + "; filename=\"a.wav\"\r\nContent-Type: audio/wav\r\n\r\n" + util::MakeWav(w) + "\r\n--aicompanion--\r\n";
 		std::string b;
-		const AddressOf e{ L"127.0.0.1", L"/v1/audio/transcriptions", static_cast<INTERNET_PORT>(g_scribePort), false };
-		const auto c = Ask(e, L"POST", L"Content-Type: multipart/form-data; boundary=aicompanion\r\n", body, 30000, [&](int, std::string_view p) {
+		const AddressOf e{ L"127.0.0.1", L"/v1/audio/transcriptions", static_cast<INTERNET_PORT>(a_port), false };
+		const auto c = Ask(e, L"POST", L"Content-Type: multipart/form-data; boundary=aicompanion\r\n", body, a_waiting, [&](int, std::string_view p) {
 			b += p;
 			return b.size() < 1024 * 1024;
 		});
@@ -1038,6 +1043,98 @@ namespace
 		}
 		a_content = memory::SingleLine(v["text"].text);
 		return true;
+	}
+
+	// False = the model did not work. The sound only goes to this PC, and never to a file.
+	bool TranscribeHere(const Chosen& a_e, const std::vector<std::int16_t>& a_sound, const std::string& a_language, const std::string& a_nameList, std::string& a_content)
+	{
+		if (a_e.model.empty() || !StartScribe(a_e)) {
+			return false;
+		}
+		// The names of the game, before listening. The engine that does not use the list yet ignores it.
+		const bool takesNames = a_e.family == L"cohere_asr2";
+		return AskListener(g_words.port, a_sound, takesNames ? a_language : "", takesNames ? dictation::NameList(a_nameList, 500) : "", 30000, a_content);
+	}
+
+	// ------------------------------------------------------------ the tone of the player's voice
+	// A second model hears the same sound, already knowing the words, and says how they were said: whispering, laughter, a sigh. The words of the first one stay.
+	// The game gets the words at once; the tone is ready by the time the character is about to be asked for an answer.
+	constexpr const wchar_t* TONE_FILE = L"kitten-asr-small";
+	Chosen WhichTone()
+	{
+		if (const auto wants = IniValue(L"Microphone", L"tone", L"off"); wants != L"cpu" && wants != L"gpu") {
+			return {};
+		}
+		auto r = WhichScribe({});  // the same engine and folder
+		const fs::path folder = IniValue(L"Microphone", L"models", (g_personal / "engine" / "speech").c_str());
+		std::error_code ec;
+		for (const auto& d : fs::directory_iterator(folder, ec)) {
+			if (const auto name = d.path().filename().wstring(); !r.engine.empty() && name.starts_with(TONE_FILE) && name.ends_with(L".gguf")) {
+				return { r.engine, d.path().wstring(), L"qwen3_asr" };
+			}
+		}
+		return {};
+	}
+	bool StartTone(const Chosen& a_t) { return StartListener(g_tone, a_t, IniValue(L"Microphone", L"tone", L"off") == L"cpu"); }
+	void WarmTone()
+	{
+		if (const auto t = WhichTone(); !t.model.empty()) {
+			std::thread([t] { StartTone(t); }).detach();
+		}
+	}
+	std::string ToneOf(const std::vector<std::int16_t>& a_sound, const std::string& a_words)
+	{
+		const auto t = GetTickCount64();
+		std::string raw;
+		if (a_words.empty() || !g_tone.ready || !AskListener(g_tone.port, a_sound, {}, "Reference Transcript: " + a_words + "\nEnriched Transcript:", 8000, raw)) {
+			return {};
+		}
+		const auto marks = dictation::MarksOf(raw);
+		Log("tone: %s in %.2f s", marks.empty() ? "ordinary" : marks.c_str(), static_cast<double>(GetTickCount64() - t) / 1000.0);
+		return marks;
+	}
+
+	// The tones still being found out, each with its words. The game sends the words back when they become a line, and that is when they meet.
+	struct Toned
+	{
+		std::string words;
+		std::shared_future<std::string> tone;
+	};
+	std::mutex g_tonedGuard;
+	std::deque<Toned> g_toned;
+	void FindTone(std::vector<std::int16_t> a_sound, const std::string& a_words)
+	{
+		if (a_words.empty() || !g_tone.ready || IniValue(L"Microphone", L"tone", L"off") == L"off") {
+			return;
+		}
+		auto p = std::make_shared<std::promise<std::string>>();
+		{
+			std::scoped_lock l(g_tonedGuard);
+			g_toned.push_back({ memory::WithoutSigns(a_words), p->get_future().share() });
+			while (g_toned.size() > 4) {
+				g_toned.pop_front();
+			}
+		}
+		std::thread([p, s = std::move(a_sound), a_words] { p->set_value(ToneOf(s, a_words)); }).detach();
+	}
+	// "[whispering] Who is there?". What the player typed, or changed after speaking, has no tone.
+	std::string WithTone(const std::string& a_line)
+	{
+		std::deque<Toned> all;
+		{
+			std::scoped_lock l(g_tonedGuard);
+			all.swap(g_toned);
+		}
+		for (auto i = all.rbegin(); i != all.rend(); ++i) {
+			if (a_line.find(i->words) != a_line.npos) {
+				const auto t = GetTickCount64();
+				const bool came = i->tone.wait_for(std::chrono::seconds(IniValue(L"Microphone", L"tone", L"off") == L"cpu" ? 6 : 2)) == std::future_status::ready;
+				const auto marks = came ? i->tone.get() : ""s;
+				Log("tone: waited %.2f s%s", static_cast<double>(GetTickCount64() - t) / 1000.0, came ? "" : ", and went without it");
+				return marks.empty() ? a_line : "[" + marks + "] " + a_line;
+			}
+		}
+		return a_line;
 	}
 
 	// ------------------------------------------------------------ conversation
@@ -1219,11 +1316,16 @@ namespace
 		if (scribe.model.empty() || !StartScribe(scribe)) {
 			return ComeBack(channel::kDictation, a_id, {}, "Listening without the button needs a speech model. See the mod's page.");
 		}
-		QueueOf<std::vector<std::int16_t>> sentences;
+		struct Sentence
+		{
+			std::vector<std::int16_t> sound, early;
+		};
+		QueueOf<Sentence> sentences;
+		WarmTone();
 		int iHeard = 0, counted = 0;
 		std::thread writeDown([&] {
 			for (;;) {
-				const auto f = sentences.TakeOut();
+				auto [f, early] = sentences.TakeOut();
 				if (f.empty()) {
 					return;
 				}
@@ -1235,6 +1337,10 @@ namespace
 				text = a_holding && !a_deaf ? text : "";
 				++iHeard;
 				counted += !text.empty();
+				if (!text.empty()) {
+					early.insert(early.end(), f.begin(), f.end());
+					FindTone(std::move(early), text);
+				}
 				ComeBack(channel::kDictation, a_id, text);  // empty = it was nothing: the game just clears the notice
 			}
 		});
@@ -1253,7 +1359,7 @@ namespace
 			}
 			if (!f.empty() && !sentences.Has()) {  // if one is already waiting, the PC cannot keep up
 				ComeBack(channel::kLevelOf, a_id, "-");
-				sentences.Put(std::move(f));
+				sentences.Put({ std::move(f), vigil.Early() });
 			}
 		});
 		sentences.Put({});
@@ -1308,6 +1414,7 @@ namespace
 					StartScribe(scribe);
 				}
 			});
+			WarmTone();
 			const auto like = ListenSettings();
 			dictation::Voice voice(like.sensitivity);
 			bool has = false;
@@ -1337,6 +1444,9 @@ namespace
 				whom = WriteDown(scribe, speech, language, names, text, errorText);
 				text = names::Correct(text, names, EverydayWords(), language);
 				errorText = text.empty() && errorText.empty() ? "I did not catch that." : errorText;
+				if (valid == a_id) {
+					FindTone(voice.Cut(sound, dictation::EARLY), text);
+				}
 			}
 			if (warm.joinable()) {
 				warm.join();
@@ -1419,6 +1529,9 @@ namespace
 		"- A [Moment] note comes in place of the player's words when nobody has spoken to you, but something has made you want to speak up. It says what. What you say or do about it is up to you.\n"
 		"- Never invent that something just happened. If you do not know, say so in character.\n"
 		"- Of this world you know what someone with your life would know, and you speak of it freely. Secrets, and what has not happened yet, you do not know: say so, or call it a rumour. Never claim to have met a person or been to a place unless your notes, your description or the conversation say it.\n";
+	// Only when the program can hear the tone.
+	constexpr const char* RULE_OF_TONE =
+		"- Square brackets at the start of the player's line hold how it sounded: their mood, the way they spoke, or a sound they made. You heard it in their voice. Let it shape how you take the words and how you answer. The brackets are a note for you alone.\n";
 	// What only the game can tell, such as the secrets of its world, goes between the two.
 	constexpr const char* RULES_REST =
 		"- The player can be anyone. You do not recognise them from before, and know nothing of their past, family or home, until your notes, [Heard] or the conversation say so. From then on you know exactly that much. "
@@ -1595,6 +1708,9 @@ namespace
 		                (speech ? "Your words are spoken aloud in your own voice, one sentence at a time.\n" : "The player reads your words as subtitles, one sentence at a time.\n") + RULES;
 		if (const auto t = FromGame(L"nobodyKnows"); !t.empty() && IniValue(L"Game", L"nobodyKnows", L"1") == L"1") {
 			s += "- " + t + "\n";
+		}
+		if (!WhichTone().model.empty()) {
+			s += RULE_OF_TONE;
 		}
 		s += RULES_REST;
 		if (const auto& v = VoicesOf(a_whom); speech && v.list.size() > 1) {
@@ -1929,7 +2045,7 @@ namespace
 		SayUse(a_m, static_cast<int>(static_cast<double>(letters) * 0.9 / g_lettersPerToken), false);
 	}
 
-	void Line(const channel::Packet& a_q)
+	void Line(channel::Packet a_q)
 	{
 		const bool remark = a_q.kind == channel::kComment;
 		static std::deque<std::uint64_t> recent;
@@ -2010,6 +2126,9 @@ namespace
 		const auto msg = Message;
 		const auto breath = VoiceBreath();
 		const auto language = LanguageName(knows.exchanges, remark ? std::string{} : a_q.text);
+		if (!remark && speech) {
+			a_q.text = WithTone(a_q.text);
+		}
 		const auto lastOne = std::string(memory::Heard(moment.heard) + (situation.empty() ? "" : "[Situation: " + situation + (speech && Portrait() ? UNKNOWN_OPTION : "") + "]\n") + (speech ? LanguageNote(language) : "") + (remark ? RemarkRequest(a_q.text) : "Player: " + a_q.text) + (speech ? ReplyNote(remark, moment.manner) : ""));
 		const auto beginning = msg("system", Rules(whom) + "\n" + LoadFile(g_whoTheyAre / whom / "profile.txt") + (notes.empty() ? "" : "\n\n" + notes));
 		const auto before = Exchanges(knows, speech);
